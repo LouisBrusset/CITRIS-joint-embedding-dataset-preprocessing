@@ -1,0 +1,96 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "joint-embedding-dataset-preprocessing"
+version = "0.1.0"
+description = "The preprocessing code for the CITRIS LLM for ATC dataset. Inputs: ATC com & ADS-B raw data. Outputs: chunked audio + corresponding ADS-B trajectory."
+authors = [
+    { name = "Louis Brusset", email = "louis.brusset@etu.minesparis.psl.eu" },
+]
+requires-python = ">=3.13"    # Python 3.13 recommended
+readme = {file = "README.md", content-type = "text/markdown"}
+license = {file = "LICENSE"}
+keywords = ["dataset", "ATC", "aviation", "control tower", "frequencies", "audio", "transcription", "Whisper", "ADS-B", "trajectory", "machine learning", "deep learning", "NLP", "grammar", "phraseology"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+]
+
+dependencies = [
+    "ipykernel",
+    "pytest",
+    "pytest-cov",
+    "numpy",
+    "scipy",
+    "pandas",
+    "matplotlib",
+    "seaborn",
+    "tqdm",
+    "requests",
+    "ffmpeg-python",
+    "torch",
+    "torchaudio",
+    "srt",
+    #"pydub",
+    #"audioop-lts",
+    #"shapely",
+    #"mutagen",
+    #"faster-whisper",
+]
+
+[project.optional-dependencies]
+dev = [
+    "black",
+    "flake8",
+    "mypy",
+]
+
+[project.urls]
+Repository = "https://github.com/LouisBrusset/CITRIS-joint-embedding-dataset-preprocessing"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["joint_embedding_dataset*"]
+exclude = ["tests*"]
+
+[tool.black]
+line-length = 88
+target-version = ['py313']
+include = '\.pyi?$'
+extend-exclude = '''
+/(
+  # directories
+  \.eggs
+  | \.git
+  | \.hg
+  | \.mypy_cache
+  | \.tox
+  | \.venv
+  | build
+  | dist
+)/
+'''
+
+[tool.pytest.ini_options]
+testpaths = ["src/tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = "--cov=. --cov-report=html --cov-report=term-missing"
+
+[tool.mypy]
+python_version = 3.13
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true

@@ -1,0 +1,39 @@
+# Python cache
+__pycache__/
+.cache/
+*.py[cod]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual env
+.venv/
+venv/
+.env/
+env/
+
+# IDEs
+.vscode/
+*.swp
+
+# Jupyter
+.ipynb_checkpoints/
+*/.ipynb_checkpoints/*
+
+# Logs
+*.log
+
+# Test generated directories
+htmlcov/
+.coverage
+
+
+### User generated files
+## Large datasets
+#
+data/
+results/
+models/
+## But keep this specific file
+#
