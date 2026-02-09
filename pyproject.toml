@@ -5,11 +5,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "joint-embedding-dataset-preprocessing"
 version = "0.1.0"
-description = "The preprocessing code for the CITRIS LLM for ATC dataset. Inputs: ATC com & ADS-B raw data. Outputs: chunked audio + corresponding ADS-B trajectory."
+description = "The preprocessing code for the CITRIS LLM for ATC dataset. Inputs: ATC com & ADS-B raw data. Outputs: chunked audio & corresponding ADS-B trajectory."
 authors = [
     { name = "Louis Brusset", email = "louis.brusset@etu.minesparis.psl.eu" },
 ]
-requires-python = ">=3.13"    # Python 3.13 recommended
+requires-python = "==3.12"    # Python 3.12 only, due to the use of the package 'pytorch-directml' for GPU acceleration on Windows.
 readme = {file = "README.md", content-type = "text/markdown"}
 license = {file = "LICENSE"}
 keywords = ["dataset", "ATC", "aviation", "control tower", "frequencies", "audio", "transcription", "Whisper", "ADS-B", "trajectory", "machine learning", "deep learning", "NLP", "grammar", "phraseology"]
@@ -19,7 +19,7 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
@@ -35,10 +35,12 @@ dependencies = [
     "seaborn",
     "tqdm",
     "requests",
-    "ffmpeg-python",
-    "torch",
-    "torchaudio",
-    "srt",
+    "torch-directml",   # For Intel GPUs on Windows
+    #"torch",           # For CUDA GPUs on Linux
+
+    #"ffmpeg-python",
+    #"torchaudio",
+    #"srt",
     #"pydub",
     #"audioop-lts",
     #"shapely",
@@ -66,7 +68,7 @@ exclude = ["tests*"]
 
 [tool.black]
 line-length = 88
-target-version = ['py313']
+target-version = ['py312']
 include = '\.pyi?$'
 extend-exclude = '''
 /(
@@ -90,7 +92,7 @@ python_functions = ["test_*"]
 addopts = "--cov=. --cov-report=html --cov-report=term-missing"
 
 [tool.mypy]
-python_version = 3.13
+python_version = 3.12
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
