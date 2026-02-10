@@ -4,27 +4,32 @@ import json
 from pathlib import Path
 
 # Processing parameters
-def get_available_device():
+def get_available_device(force_device=None):
     """
     Check for available device (GPU or CPU) with NVIDIA or AMD support.
     Else, check for Intel Iris Xe support.
     If none available, default to CPU.
     """
-    try:
-        import torch
-        if torch.cuda.is_available():
-            return "cuda"
-        else:
-            raise ImportError("CUDA not available")
-    except ImportError:
+    if force_device:
+        print(f"Force device: {force_device}")
+        return force_device
+    else:
         try:
-            import torch_directml
-            if torch_directml.is_available():
-                return "dml"
+            import torch
+            if torch.cuda.is_available():
+                return "cuda"
             else:
-                raise ImportError("DirectML not available as well")
+                raise ImportError("CUDA not available")
         except ImportError:
-            return "cpu"
+            try:
+                import torch_directml
+                if torch_directml.is_available():
+                    return "dml"
+                else:
+                    raise ImportError("DirectML not available as well")
+            except ImportError:
+                return "cpu"
+
 
 class Config:
     # Paths

@@ -15,8 +15,8 @@ from joint_embedding_dataset.audio_transcription.transcript6_srt_generator impor
 from joint_embedding_dataset.audio_transcription.transcript0_utils import ensure_dirs, cleanup_temp, save_intermediate
 
 # Global configuration
-INPUT_FILE = config.INPUT_DIR / "input.wav"
-OUTPUT_FILE = config.OUTPUT_DIR / "transcription.srt"
+INPUT_FILE = config.INPUT_DIR / "koak_20260209_202347.mp3"
+OUTPUT_FILE = config.OUTPUT_DIR / "transcripted_koak_20260209_202347.srt"
 
 
 
