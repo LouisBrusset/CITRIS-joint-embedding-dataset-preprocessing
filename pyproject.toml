@@ -25,23 +25,48 @@ classifiers = [
 ]
 
 dependencies = [
+    ### General dependencies:
     "ipykernel",
-    "pytest",
-    "pytest-cov",
-    "numpy",
-    "scipy",
+    "numpy>=1.24.0",
+    "scipy>=1.10.0",
     "pandas",
     "matplotlib",
     "seaborn",
-    "tqdm",
+    "tqdm>=4.65.0",
     "requests",
+
+    # Deep learning dependencies:
     "torch-directml",   # For Intel GPUs on Windows
     #"torch",           # For CUDA GPUs on Linux
+    "torchaudio>=2.0.0",
 
+    # For transcription:
+    "openai-whisper>=20231117",
+    #"whisperx==3.1.1",
+
+    # For audio source separation:
+    "asteroid==0.6.0",
+    "demucs>=4.0.0",    # For advanced denoising (optional)
+
+    # For overlap detection:
+    "pyannote.audio>=3.1.0",
+
+    # Audio processing dependencies:
+    "librosa==0.10.1",
+    "soundfile>=0.12.0",
+    "pydub>=0.25.1",
+
+    # For subtitle processing:
+    "pysrt>=1.1.2",
+
+    # For testing:
+    "pytest",
+    "pytest-cov",
+
+
+    ### Others:
     #"ffmpeg-python",
-    #"torchaudio",
     #"srt",
-    #"pydub",
     #"audioop-lts",
     #"shapely",
     #"mutagen",

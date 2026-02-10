@@ -35,5 +35,10 @@ htmlcov/
 data/
 results/
 models/
+
+## Token files
+#
+src/joint_embedding_dataset/audio_transcription/huggingface_token.json
+
 ## But keep this specific file
 #
