@@ -31,14 +31,26 @@ This dataset will be useful in the long term work about vision language models (
 
 ## Installation
 
+This section is focused on the audio transcription pipeline and its dependencies.
+
 1. Clone the repository:
 
 ```bash
 git clone https://github.com/LouisBrusset/CITRIS-joint-embedding-dataset-preprocessing.git
-cd CITRIS-llm-for-atc-dataset
+cd CITRIS-joint-embedding-dataset-preprocessing
 ```
 
-2. Create and activate a virtual environment (examples):
+2. Install Visual Studio Tools 2026 (Windows, required for some audio/ML packages):
+
+- Download Visual Studio Build Tools: [https://visualstudio.microsoft.com/visual-cpp-build-tools/](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+- Run the installer, select the "Desktop development with C++" workload.
+- In the workload details, ensure these two options are checked:
+   - MSVC v142/v143 (Visual C++ 14.x build tools)
+   - Windows 10/11 SDK
+- Install the selected components (large download)
+- Then, restart Windows.
+
+3. Create and activate a virtual environment (recommended):
 
 ```powershell
 # Using venv
@@ -48,16 +60,26 @@ python -m venv .venv
 # Or, if you prefer uv (pipx/uv):
 python -m pip install --user pipx; python -m pipx ensurepath
 pipx install uv
-uv venv --python 3.13
+uv venv --python 3.12
 ```
 
-3. Install the package in development mode:
+4. Install project dependencies (transcription pipeline):
 
 ```bash
 uv pip install -e .
 ```
 
-Note: the project uses `pyproject.toml` file for dependency configuration.
+5. If you get a `ModuleNotFoundError: No module named 'pkg_resources'`:
+
+```powershell
+# Ensure pip exists in the venv
+python -m ensurepip --upgrade
+
+# Reinstall setuptools to restore pkg_resources
+python -m pip install -U "setuptools<70"
+```
+
+Note: the project uses `pyproject.toml` for dependency configuration.
 
 
 ## Users Guide
@@ -284,6 +306,35 @@ The terms of use are available here: [LiveATC Terms of Use](https://www.liveatc.
 
 
 ## Particularly: Audio transcription
+
+This section summarizes the audio transcription pipeline structure and the extra steps sometimes needed on Windows.
+
+### Code structure (transcription)
+
+The transcription pipeline is implemented in the `src/joint_embedding_dataset/audio_transcription/` folder:
+
+- `transcribe_atc.py`: main entry point that orchestrates the pipeline.
+- `transcript0_config.py`: global configuration (paths, model name, toggles).
+- `transcript0_utils.py`: shared helpers (temp folders, intermediate saves).
+- `transcript1_audio_processor.py`: audio loading, resampling, and slicing.
+- `transcript2_audio_denoiser.py`: optional denoising.
+- `transcript3_overlap_detector.py`: VAD and overlap detection (pyannote).
+- `transcript4_source_separator.py`: source separation for overlaps.
+- `transcript5_audio_transcriber.py`: Whisper (faster-whisper) transcription.
+- `transcript6_srt_generator.py`: SRT assembly and export.
+
+### Quick install notes (Windows)
+
+- Visual Studio Build Tools: [https://visualstudio.microsoft.com/visual-cpp-build-tools/](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+   - Required checkboxes: MSVC v142/v143 (Visual C++ 14.x) and Windows 10/11 SDK.
+- If you see `No module named 'pkg_resources'`, run:
+
+```powershell
+python -m ensurepip --upgrade
+python -m pip install -U "setuptools<70"
+```
+
+This restores `pkg_resources` required by `torchmetrics` when importing `pyannote.audio`.
 
 
 

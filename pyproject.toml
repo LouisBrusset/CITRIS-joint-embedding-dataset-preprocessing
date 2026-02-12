@@ -9,7 +9,7 @@ description = "The preprocessing code for the CITRIS LLM for ATC dataset. Inputs
 authors = [
     { name = "Louis Brusset", email = "louis.brusset@etu.minesparis.psl.eu" },
 ]
-requires-python = "==3.12"    # Python 3.12 only, due to the use of the package 'pytorch-directml' for GPU acceleration on Windows.
+requires-python = ">=3.12, <3.13"    # Python 3.12 only, due to the use of the package 'pytorch-directml' for GPU acceleration on Windows.
 readme = {file = "README.md", content-type = "text/markdown"}
 license = {file = "LICENSE"}
 keywords = ["dataset", "ATC", "aviation", "control tower", "frequencies", "audio", "transcription", "Whisper", "ADS-B", "trajectory", "machine learning", "deep learning", "NLP", "grammar", "phraseology"]
@@ -26,44 +26,49 @@ classifiers = [
 
 dependencies = [
     ### General dependencies:
+    "setuptools==69.5.1", # Latest version compatible with Python 3.12 as of June 2024
     "ipykernel",
-    "numpy>=1.24.0",
-    "scipy>=1.10.0",
+    "numpy",
+    "scipy",
     "pandas",
     "matplotlib",
     "seaborn",
-    "tqdm>=4.65.0",
+    "tqdm",
     "requests",
 
     # Deep learning dependencies:
-    "torch-directml",   # For Intel GPUs on Windows
+    "torch-directml", # For DirectML GPUs on Windows
     #"torch",           # For CUDA GPUs on Linux
-    "torchaudio>=2.0.0",
+    "torchaudio",
 
     # For transcription:
-    "openai-whisper>=20231117",
+    "openai-whisper", # compatible python 3.12 & numba
     #"whisperx==3.1.1",
 
     # For audio source separation:
-    "asteroid==0.6.0",
-    "demucs>=4.0.0",    # For advanced denoising (optional)
+    "asteroid", # For basic source separation (compatible with Python 3.12)
+    "demucs", # For advanced denoising (optional)
 
     # For overlap detection:
-    "pyannote.audio>=3.1.0",
+    "pyannote.audio>=3.1.1",
+    "huggingface_hub<0.25",
 
     # Audio processing dependencies:
-    "librosa==0.10.1",
-    "soundfile>=0.12.0",
-    "pydub>=0.25.1",
+    "librosa",
+    "soundfile",
+    "pydub",
 
     # For subtitle processing:
-    "pysrt>=1.1.2",
-
+    "pysrt",
     # For testing:
     "pytest",
     "pytest-cov",
 
+    # Try to fix compatibility issues with Python 3.12:
+    "numba>=0.58.0", # compatible Python 3.12
+    "llvmlite>=0.41.0", # compatible Python 3.12
 
+    
     ### Others:
     #"ffmpeg-python",
     #"srt",

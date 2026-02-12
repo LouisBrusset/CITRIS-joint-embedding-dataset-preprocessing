@@ -1,27 +1,47 @@
 # Third-party imports
 import numpy as np
 import torch
+from huggingface_hub import snapshot_download
 from pyannote.audio import Pipeline
 from pyannote.core import Segment
 
 # Local imports
-from joint_embedding_dataset.audio_transcription.transcript0_config import HF_TOKEN, DEVICE
+from joint_embedding_dataset.audio_transcription.transcript0_config import config
 
 
 class OverlapDetector:
-    def __init__(self, device=DEVICE):
+    def __init__(self, device=config.DEVICE):
         self.device = device
         # pyannote models are CPU-only for now
         # Pyannote VAD pipeline (CPU only)
+        vad_repo = "pyannote/voice-activity-detection"
+        overlap_repo = "pyannote/overlapped-speech-detection"
+        segmentation_repo = "pyannote/segmentation"
+
+        cache_dir = str(config.HF_MODELS_DIR / "hub")
+        self._ensure_model(vad_repo, cache_dir=cache_dir)
+        self._ensure_model(overlap_repo, cache_dir=cache_dir)
+        self._ensure_model(segmentation_repo, cache_dir=cache_dir)
+
         self.vad_pipeline = Pipeline.from_pretrained(
-            "pyannote/voice-activity-detection",
-            use_auth_token=HF_TOKEN
+            vad_repo,
+            use_auth_token=config.HF_TOKEN,
+            cache_dir=cache_dir,
         ).to(torch.device("cpu"))
         # For overlap detection (CPU only)
         self.overlap_pipeline = Pipeline.from_pretrained(
-            "pyannote/overlapped-speech-detection",
-            use_auth_token=HF_TOKEN
+            overlap_repo,
+            use_auth_token=config.HF_TOKEN,
+            cache_dir=cache_dir,
         ).to(torch.device("cpu"))
+
+    def _ensure_model(self, repo_id, cache_dir):
+        snapshot_download(
+            repo_id=repo_id,
+            cache_dir=cache_dir,
+            local_dir_use_symlinks=False,
+            token=config.HF_TOKEN,
+        )
     
     def detect(self, audio_path, min_overlap_duration=0.1):
         """Detect voice activity and overlaps"""

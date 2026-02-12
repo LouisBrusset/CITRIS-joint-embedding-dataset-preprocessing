@@ -6,22 +6,38 @@ import torch
 import torchaudio
 import soundfile as sf
 from asteroid.models import ConvTasNet
+from huggingface_hub import snapshot_download
 import librosa
 
 # Local imports
-from joint_embedding_dataset.audio_transcription.transcript0_config import DEVICE
+from joint_embedding_dataset.audio_transcription.transcript0_config import config
 
 
 class SourceSeparator:
-    def __init__(self, model_name="ConvTasNet", device=DEVICE):
+    def __init__(self, model_name="ConvTasNet", device=config.DEVICE):
         self.device = device
         
         try:    # Load a pre-trained ConvTasNet model
-            self.model = ConvTasNet.from_pretrained("mpariente/ConvTasNet_WSJ0-2mix")
+            repo_id = "JorisCos/ConvTasNet_Libri2Mix_sepclean_8k"
+            cache_dir = str(config.HF_MODELS_DIR / "hub")
+            self._ensure_model(repo_id, cache_dir=cache_dir)
+            self.model = ConvTasNet.from_pretrained(
+                repo_id,
+                cache_dir=cache_dir,
+                use_auth_token=config.HF_TOKEN,
+            )
             self.model.to(self.device)
             self.model.eval()
         except ImportError:
             print("Asteroid library not found. Please install it to use source separation.")
+
+    def _ensure_model(self, repo_id, cache_dir):
+        snapshot_download(
+            repo_id=repo_id,
+            cache_dir=cache_dir,
+            local_dir_use_symlinks=False,
+            token=config.HF_TOKEN,
+        )
     
     def separate(self, audio, sr, n_sources=2):
         """Separate the given audio into n_sources using ConvTasNet."""

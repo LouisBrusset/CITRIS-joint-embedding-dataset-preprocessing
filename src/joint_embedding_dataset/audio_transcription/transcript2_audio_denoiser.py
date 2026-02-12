@@ -7,7 +7,7 @@ import torch
 import librosa
 
 # Local imports
-from joint_embedding_dataset.audio_transcription.transcript0_config import DEVICE
+from joint_embedding_dataset.audio_transcription.transcript0_config import config
 
 
 class AudioDenoiser:
@@ -17,7 +17,7 @@ class AudioDenoiser:
         - method: str, "spectral" for spectral subtraction, "demucs" for deep learning-based denoising (if available), if "none" or not specified, no denoising is applied.
         - device: str, "cuda" or "dml" or "cpu" for deep learning models
     """
-    def __init__(self, method="spectral", device=DEVICE):
+    def __init__(self, method="spectral", device=config.DEVICE):
         self.method = method
         self.device = device
     

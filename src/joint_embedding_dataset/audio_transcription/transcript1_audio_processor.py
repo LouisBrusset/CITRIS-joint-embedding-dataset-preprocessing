@@ -7,12 +7,12 @@ import librosa
 import soundfile as sf
 
 # Local imports
-from joint_embedding_dataset.audio_transcription.transcript0_config import TARGET_SAMPLE_RATE
+from joint_embedding_dataset.audio_transcription.transcript0_config import config
 
 
 class AudioProcessor:
     @staticmethod
-    def load_audio(file_path, target_sr=TARGET_SAMPLE_RATE):
+    def load_audio(file_path, target_sr=config.TARGET_SAMPLE_RATE):
         """Load an audio file (MP3/WAV) and convert it to mono 16kHz"""
         try:
             audio, sr = librosa.load(file_path, sr=target_sr, mono=True)

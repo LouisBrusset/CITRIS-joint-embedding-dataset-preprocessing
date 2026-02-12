@@ -4,31 +4,40 @@ import json
 from pathlib import Path
 
 # Processing parameters
+def _normalize_device(force_device):
+    if hasattr(force_device, "type"):
+        return force_device
+    if isinstance(force_device, str):
+        if force_device.lower() == "dml":
+            import torch_directml
+            return torch_directml.device()
+        import torch
+        return torch.device(force_device)
+    return force_device
+
+
 def get_available_device(force_device=None):
     """
-    Check for available device (GPU or CPU) with NVIDIA or AMD support.
-    Else, check for Intel Iris Xe support.
+    Check for available device (GPU or CPU) with NVIDIA or DirectML support.
     If none available, default to CPU.
     """
     if force_device:
         print(f"Force device: {force_device}")
-        return force_device
-    else:
-        try:
-            import torch
-            if torch.cuda.is_available():
-                return "cuda"
-            else:
-                raise ImportError("CUDA not available")
-        except ImportError:
-            try:
-                import torch_directml
-                if torch_directml.is_available():
-                    return "dml"
-                else:
-                    raise ImportError("DirectML not available as well")
-            except ImportError:
-                return "cpu"
+        return _normalize_device(force_device)
+
+    try:
+        import torch
+        if torch.cuda.is_available():
+            return torch.device("cuda")
+    except Exception:
+        pass
+
+    try:
+        import torch_directml
+        return torch_directml.device()
+    except Exception:
+        import torch
+        return torch.device("cpu")
 
 
 class Config:
@@ -37,8 +46,20 @@ class Config:
     INPUT_DIR = BASE_DIR.parent.parent.parent / "data" / "raw_audio"
     OUTPUT_DIR = BASE_DIR.parent.parent.parent / "results" / "transcriptions"
     TEMP_DIR = OUTPUT_DIR / "temp"
+    MODELS_DIR = BASE_DIR.parent.parent.parent / "models"
+    HF_MODELS_DIR = MODELS_DIR / "huggingface"
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     TEMP_DIR.mkdir(parents=True, exist_ok=True)
+    MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    HF_MODELS_DIR.mkdir(parents=True, exist_ok=True)
+
+    # Use local models cache under ./models/huggingface
+    os.environ.setdefault("HF_HOME", str(HF_MODELS_DIR))
+    os.environ.setdefault("HUGGINGFACE_HUB_CACHE", str(HF_MODELS_DIR / "hub"))
+    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS", "1")
+    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+    # Whisper cache directory
+    os.environ.setdefault("XDG_CACHE_HOME", str(MODELS_DIR / "whisper"))
 
     # Huggingface API token
     # Obtain your token at https://huggingface.co/settings/tokens
@@ -48,6 +69,7 @@ class Config:
     # Pipeline parameters
     SAVE_INTERMEDIATE = True
     DENOISE = True
+    DENOISE_METHOD = "spectral"  # Options: "spectral", "demucs" or "none"
 
     # VAD (Voice Activity Detection) parameters - ATC-specific
     ATC_VAD_PARAMS = {
@@ -59,7 +81,7 @@ class Config:
     }
 
     # Whisper parameters - ATC-specific
-    WHISPER_MODEL = "large-v3"  # Choose between "small", "medium", "large-v2", etc. based on resources
+    WHISPER_MODEL = "small"  # Choose between "small", "medium", "large-v2", "large-v3", etc. based on resources
     WHISPER_LANGUAGE = "en"
     INITIAL_PROMPT = "ATC communication, pilot, tower, clear, runway, heading, altitude"
 

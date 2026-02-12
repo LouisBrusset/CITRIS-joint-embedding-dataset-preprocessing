@@ -50,7 +50,7 @@ def main():
     # Step 2: Denoising (optional)
     if config.DENOISE:
         print("\n[2/6] Denoising...")
-        denoiser = AudioDenoiser(method="spectral", device=config.DEVICE)
+        denoiser = AudioDenoiser(method=config.DENOISE_METHOD, device=config.DEVICE)
         audio = denoiser.denoise(audio, sr)
         temp_wav = config.TEMP_DIR / "audio_denoised.wav"
         audio_processor.save_audio(audio, sr, str(temp_wav))

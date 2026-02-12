@@ -17,11 +17,11 @@ class SRTGenerator:
         self.sub_index += 1
         
         # Convert seconds to SRT time format
-        start_td = timedelta(seconds=start_time)
-        end_td = timedelta(seconds=end_time)
-        
-        sub.start = pysrt.SubRipTime.from_timedelta(start_td)
-        sub.end = pysrt.SubRipTime.from_timedelta(end_td)
+        start_ms = int(start_time * 1000)
+        end_ms = int(end_time * 1000)
+
+        sub.start = pysrt.SubRipTime(milliseconds=start_ms)
+        sub.end = pysrt.SubRipTime(milliseconds=end_ms)
         
         # Add speaker label if provided
         if speaker_label:
