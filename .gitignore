@@ -12,6 +12,7 @@ wheels/
 venv/
 .env/
 env/
+./uv.lock
 
 # IDEs
 .vscode/
@@ -35,6 +36,9 @@ htmlcov/
 data/
 results/
 models/
+!data/.gitkeep
+!models/.gitkeep
+!results/.gitkeep
 
 ## Token files
 #
