@@ -1,20 +1,36 @@
-UV ?= uv
-PYTEST_TARGET ?= src/tests/test_ads_b_filtering
+# Makefile for Windows with make not available
+# For Windows users: Use PowerShell scripts instead (dev/test.ps1)
+# For Unix/Linux/Mac users: Use these targets
 
-.PHONY: test test-all test-ads-b test-clean test-cov clean-test-artifacts
+.PHONY: test-run-all test-run-ads-b-filtering test-run-audio-transcription test-run-transcription-formating test-clean-all help
 
-test: test-ads-b
+help:
+	@echo "Available targets:"
+	@echo "  test-run-all       		    	Run all pytest tests with uv"
+	@echo "  test-run-ads-b-filtering	    	Run tests for ADS-B Filtering"
+	@echo "  test-run-audio-transcription		Run tests for audio transcription"
+	@echo "  test-run-transcription-formating	Run tests for transcription formating"
+	@echo "  test-clean-all     		    	Clean pytest cache and artifacts"
 
-test-all: test-ads-b
+test-run-ads-b-filtering:
+	@echo "Running ADS-B Filtering tests..."
+	uv run pytest -v src/tests/test_ads_b_filtering/
 
-test-ads-b:
-	$(UV) run python -m pytest $(PYTEST_TARGET) -v
+test-run-audio-transcription:
+	@echo "Running audio transcription tests..."
+	uv run pytest -v src/tests/test_audio_transcription/
 
-test-clean:
-	$(MAKE) clean-test-artifacts
+test-run-transcription-formating:
+	@echo "Running transcription formating tests..."
+	uv run pytest -v src/tests/test_transcription_formating/
 
-test-cov:
-	$(UV) run python -m pytest $(PYTEST_TARGET) -v --cache-clear --cov=src --cov-report=term-missing --cov-report=html
+test-run-all: test-run-ads-b-filtering test-run-audio-transcription test-run-transcription-formating
 
-clean-test-artifacts:
-	$(UV) run python -c "from pathlib import Path; import shutil; root = Path('.'); targets = [root / '.pytest_cache', root / 'htmlcov', root / '.coverage']; [shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink(missing_ok=True) for path in targets]; [shutil.rmtree(path, ignore_errors=True) for path in root.rglob('__pycache__') if 'src/tests' in path.as_posix()]"
+test-clean-all:
+	@echo "Cleaning pytest artifacts..."
+	find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
+	find . -type d -name .pytest_cache -exec rm -rf {} + 2>/dev/null || true
+	find . -type d -name htmlcov -exec rm -rf {} + 2>/dev/null || true
+	find . -type f -name "*.pyc" -delete 2>/dev/null || true
+	find . -type f -name .coverage -delete 2>/dev/null || true
+	@echo "Cleanup complete"
