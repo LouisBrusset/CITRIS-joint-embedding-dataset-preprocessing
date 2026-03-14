@@ -33,9 +33,9 @@ htmlcov/
 ### User generated files
 ## Large datasets
 #
-data/
-results/
-models/
+data/*
+results/*
+models/*
 !data/.gitkeep
 !models/.gitkeep
 !results/.gitkeep
