@@ -36,41 +36,34 @@ dependencies = [
     "pandas",
     "matplotlib",
     "seaborn",
+    "netcdf4>=1.7.4",
     "tqdm",
     "requests",
-
     # Deep learning dependencies:
     #"torch-directml", # For DirectML GPUs on Windows
     "torch==2.5.1", # CUDA build via uv index mapping (cu124)
     "torchaudio==2.5.1",
-
     # For transcription:
     "faster-whisper",
     #"openai-whisper", # compatible python 3.12 & numba
     #"whisperx==3.1.1",
-
     # For audio source separation:
     "asteroid", # For basic source separation (compatible with Python 3.12)
     "demucs", # For advanced denoising (optional)
-
     # For overlap detection:
     "pyannote.audio>=3.1.1",
     "huggingface_hub<0.25",
-
     # Audio processing dependencies:
     "librosa",
     "soundfile",
     "pydub",
     "mutagen>=1.47.0",
-
     # For testing:
     "pytest",
     "pytest-cov",
-
     # Try to fix compatibility issues with Python 3.12:
     "numba>=0.58.0", # compatible Python 3.12
     "llvmlite>=0.41.0", # compatible Python 3.12
-
     ### Others:
     #"ffmpeg-python",
     #"srt",
