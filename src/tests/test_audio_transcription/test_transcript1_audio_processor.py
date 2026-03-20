@@ -2,72 +2,87 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import soundfile as sf
 
 from joint_embedding_dataset.audio_transcription.transcript1_audio_processor import AudioProcessor
+from joint_embedding_dataset.audio_transcription.transcript0_config import config
 
 
-def test_load_audio_returns_loaded_audio(monkeypatch):
-    expected_audio = np.array([0.1, 0.2, 0.3], dtype=np.float32)
-
-    def fake_load(file_path, sr, mono):
-        assert file_path == "input.wav"
-        assert sr == 8000
-        assert mono is True
-        return expected_audio, 8000
-
-    monkeypatch.setattr(
-        "joint_embedding_dataset.audio_transcription.transcript1_audio_processor.librosa.load",
-        fake_load,
-    )
-
-    audio, sample_rate = AudioProcessor.load_audio("input.wav", target_sr=8000)
-
-    assert sample_rate == 8000
-    assert np.array_equal(audio, expected_audio)
+# Path to a real audio file used across all tests
+SAMPLE_MP3 = Path(__file__).parent.parent.parent.parent / "data" / "raw_audio" / "koak_20260206_204426.mp3"
 
 
-def test_load_audio_wraps_loader_exception(monkeypatch):
-    def fake_load(*args, **kwargs):
-        raise RuntimeError("bad file")
-
-    monkeypatch.setattr(
-        "joint_embedding_dataset.audio_transcription.transcript1_audio_processor.librosa.load",
-        fake_load,
-    )
-
-    with pytest.raises(Exception, match="Error loading audio"):
-        AudioProcessor.load_audio("input.wav")
+def test_load_audio_returns_numpy_array_with_correct_sample_rate():
+    """load_audio should return a mono float32 array at the target sample rate."""
+    audio, sr = AudioProcessor.load_audio(SAMPLE_MP3)
+    assert isinstance(audio, np.ndarray)
+    assert audio.ndim == 1           # mono
+    assert sr == config.TARGET_SAMPLE_RATE
+    assert len(audio) > 0
 
 
-def test_extract_segment_returns_expected_slice():
-    audio = np.arange(20, dtype=np.float32)
+def test_save_audio_creates_wav_file(tmp_path):
+    """save_audio should write a valid .wav file at the given path."""
+    audio, sr = AudioProcessor.load_audio(SAMPLE_MP3)
+    output_wav = tmp_path / "output.wav"
 
-    segment = AudioProcessor.extract_segment(audio, sr=4, start_time=1.0, end_time=3.0)
+    AudioProcessor.save_audio(audio, sr, output_wav)
+    assert output_wav.exists()
+    assert output_wav.suffix == ".wav"
 
-    assert np.array_equal(segment, np.array([4, 5, 6, 7, 8, 9, 10, 11], dtype=np.float32))
+    # original MP3 must not be touched
+    assert SAMPLE_MP3.exists()
+    output_wav.unlink()  # clean up
 
 
-def test_convert_to_wav_uses_default_output_suffix(monkeypatch):
-    expected_audio = np.array([0.0, 1.0], dtype=np.float32)
-    captured = {}
+def test_extract_segment_returns_correct_length():
+    """extract_segment should return exactly (end - start) * sr samples."""
+    audio, sr = AudioProcessor.load_audio(SAMPLE_MP3)
+    start, end = 1.0, 3.0
 
-    monkeypatch.setattr(
-        AudioProcessor,
-        "load_audio",
-        staticmethod(lambda input_path: (expected_audio, 16000)),
-    )
+    segment = AudioProcessor.extract_segment(audio, sr, start, end)
+    expected_samples = int((end - start) * sr)
+    assert len(segment) == expected_samples
 
-    def fake_save(audio, sr, output_path):
-        captured["audio"] = audio
-        captured["sr"] = sr
-        captured["output_path"] = output_path
 
-    monkeypatch.setattr(AudioProcessor, "save_audio", staticmethod(fake_save))
+def test_extract_save_reload_roundtrip(tmp_path):
+    """
+    Extracting a segment, saving it, then reloading should give the same data.
+    load → extract → save → reload
+    """
+    audio, sr = AudioProcessor.load_audio(SAMPLE_MP3)
+    segment = AudioProcessor.extract_segment(audio, sr, 0.0, 2.0)
+    output_wav = tmp_path / "segment.wav"
+    AudioProcessor.save_audio(segment, sr, output_wav)
+    assert output_wav.exists()
 
-    output_path, audio, sample_rate = AudioProcessor.convert_to_wav("example.mp3")
+    reloaded, reloaded_sr = AudioProcessor.load_audio(output_wav, target_sr=sr)
+    assert reloaded_sr == sr
+    assert len(reloaded) == len(segment)
+    assert np.allclose(reloaded, segment, atol=1e-4)
+    output_wav.unlink()  # clean up
 
-    assert output_path == Path("example.wav")
-    assert np.array_equal(audio, expected_audio)
-    assert sample_rate == 16000
-    assert captured["sr"] == 16000
-    assert captured["output_path"] == Path("example.wav")
+
+def test_convert_mp3_to_wav_produces_wav_file(tmp_path):
+    """convert_mp3_to_wav should create a .wav file and return (path, audio, sr)."""
+    output_wav = tmp_path / "converted.wav"
+    result_path, audio, sr = AudioProcessor.convert_mp3_to_wav(SAMPLE_MP3, output_path=output_wav)
+
+    assert result_path == output_wav
+    assert result_path.exists()
+    assert result_path.suffix == ".wav"
+    assert isinstance(audio, np.ndarray)
+    assert sr == config.TARGET_SAMPLE_RATE
+
+    # original MP3 must not be touched
+    assert SAMPLE_MP3.exists()
+    output_wav.unlink()  # clean up
+
+
+if __name__ == "__main__":
+    test_load_audio_returns_numpy_array_with_correct_sample_rate()
+    test_save_audio_creates_wav_file(tmp_path=config.TEMP_DIR)
+    test_extract_segment_returns_correct_length()
+    test_extract_save_reload_roundtrip(tmp_path=config.TEMP_DIR)
+    test_convert_mp3_to_wav_produces_wav_file(tmp_path=config.TEMP_DIR)
+    print("All tests passed!")

@@ -3,7 +3,7 @@ import os
 import json
 from pathlib import Path
 
-# Processing parameters
+
 def _normalize_device(force_device):
     if hasattr(force_device, "type"):
         return force_device
@@ -15,7 +15,6 @@ def _normalize_device(force_device):
         return torch.device(force_device)
     return force_device
 
-
 def get_available_device(force_device=None):
     """
     Check for available device (GPU or CPU) with NVIDIA or DirectML support.
@@ -24,14 +23,12 @@ def get_available_device(force_device=None):
     if force_device:
         print(f"Force device: {force_device}")
         return _normalize_device(force_device)
-
     try:
         import torch
         if torch.cuda.is_available():
             return torch.device("cuda")
     except Exception:
         pass
-
     try:
         import torch_directml
         return torch_directml.device()
@@ -48,10 +45,12 @@ class Config:
     TEMP_DIR = OUTPUT_DIR / "temp"
     MODELS_DIR = BASE_DIR.parent.parent.parent / "models"
     HF_MODELS_DIR = MODELS_DIR / "huggingface"
+    WSP_MODELS_DIR = MODELS_DIR / "whisper"
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     TEMP_DIR.mkdir(parents=True, exist_ok=True)
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     HF_MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    WSP_MODELS_DIR.mkdir(parents=True, exist_ok=True)
 
     # Use local models cache under ./models/huggingface
     os.environ.setdefault("HF_HOME", str(HF_MODELS_DIR))
@@ -81,7 +80,7 @@ class Config:
     }
 
     # Whisper parameters - ATC-specific
-    WHISPER_MODEL = "small"  # Choose between "small", "medium", "large-v2", "large-v3", etc. based on resources
+    WHISPER_MODEL = "large-v3"  # Choose between "small", "medium", "large-v2", "large-v3", etc. based on resources
     WHISPER_LANGUAGE = "en"
     INITIAL_PROMPT = "ATC communication, pilot, tower, clear, runway, heading, altitude"
 

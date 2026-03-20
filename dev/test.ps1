@@ -82,7 +82,12 @@ function Clean-Tests-Artifacts {
         }
     
     # Generated text files from wav2vect tests
-	#
+	Get-ChildItem -Path . -Recurse -Name "noise_profile.wav" -File -ErrorAction SilentlyContinue | `
+        ForEach-Object {
+            $path = Join-Path (Get-Location) $_
+            Write-Host "  Removing: $_"
+            Remove-Item -Path $path -Force -ErrorAction SilentlyContinue
+        }
     
     Write-Host "Cleanup complete!" -ForegroundColor Green
 }

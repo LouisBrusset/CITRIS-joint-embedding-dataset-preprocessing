@@ -48,23 +48,61 @@ PHONETIC_MAP = {
     "twelve": "12",
     "elevan": "11", # sometimes used for 11
     "twelv": "12",  # sometimes used for 12
-    "thirteen": "13", # sometimes used for 13
-    "fourteen": "14", # sometimes used for 14
-    "fifteen": "15", # sometimes used for 15
-    "sixteen": "16", # sometimes used for 16
-    "seventeen": "17", # sometimes used for 17
-    "eighteen": "18", # sometimes used for 18
-    "nineteen": "19", # sometimes used for 19
-    "twenty": "20", # sometimes used for 20
-    "thirty": "30", # sometimes used for 30
-    "forty": "40",  # sometimes used for 40
-    "fifty": "50",  # sometimes used for 50
-    "sixty": "60",  # sometimes used for 60
-    "seventy": "70", # sometimes used for 70
-    "eighty": "80",  # sometimes used for 80
-    "ninety": "90",  # sometimes used for 90
-    "hundred": "100", # sometimes used for 100
-    "thousand": "1000", # sometimes used for 1000
+    "thirteen": "13",
+    "fourteen": "14",
+    "fifteen": "15",
+    "sixteen": "16",
+    "seventeen": "17",
+    "eighteen": "18",
+    "nineteen": "19",
+    "twenty": "20",
+    "thirty": "30",
+    "forty": "40",
+    "fifty": "50",
+    "sixty": "60",
+    "seventy": "70",
+    "eighty": "80",
+    "ninety": "90",
+    "hundred": "100",
+    "thousand": "1000",
+    # Correspondances for common common aircraft companies & callsigns (eg. "Southwest" -> "SWA")
+    "southwest": "SWA",
+    "american": "AAL",
+    "delta": "DAL",
+    "united": "UAL",
+    "jetblue": "JBU",
+    "alaska": "ASA",
+    "frontier": "FFT",
+    "skywest": "SKW",
+    "horizon": "QXE",
+    "netjets": "EJA",
+    "flexjet": "LXJ",
+    "vistajet": "VJT",
+    "fedex": "FDX",
+    "ups": "UPS",
+    "atlas": "GTI",
+    "kalitta": "CKS",
+    "korean": "KAL",
+    "china eastern": "CES",
+    "china southern": "CSN",
+    "china airlines": "CAL",
+    "cathay": "CPA",
+    "singapore": "SIA",
+    "air canada": "ACA",
+    "asiana": "AAR",
+    "eva": "EVA",
+    "air china": "CCA",
+    "sun country": "SCX",
+    "westjet": "WJA",
+    "jsx": "JSX",
+    "jazz": "JZA",
+    "omni": "OAE",
+    "air transport": "ATN",
+    "reach": "RCH",
+    "civil air patrol": "CAP",
+    "china cargo": "CKK",
+    "air china cargo": "CAO",
+    "dhl": "DHK",
 }
 
 # Set of phonetic words for fast lookup (lowercase)
@@ -111,6 +149,51 @@ def normalize_phonetic(text):
     joined = re.sub(r'\s+([^\w\s])', r'\1', joined)
     return joined
 
+
+def replace_phonetic_in_srt(srt_path, output_path=None):
+    """
+    Read an SRT file, normalize phonetic sequences in the text, and write back.
+    This is a utility function to clean up SRT files after transcription.
+
+    Args:
+        srt_path (str or Path): Path to the input SRT file.
+        output_path (str or Path, optional): Path to save the normalized SRT file.
+            If None, it will overwrite the original file.
+    """
+    with open(srt_path, 'r', encoding='utf-8') as f:
+        content = f.read()
+
+    # Split into blocks (separated by blank lines)
+    blocks = re.split(r'\n\s*\n', content.strip())
+    normalized_blocks = []
+    for block in blocks:
+        lines = block.splitlines()
+        if len(lines) >= 3:
+            # First line: index
+            index = lines[0]
+            # Second line: timestamp
+            timestamp = lines[1]
+            # Remaining lines: text
+            text_lines = lines[2:]
+            text = ' '.join(text_lines)
+            normalized_text = normalize_phonetic(text)
+            normalized_block = f"{index}\n{timestamp}\n{normalized_text}"
+            normalized_blocks.append(normalized_block)
+        else:
+            # Not a valid block, keep as is
+            normalized_blocks.append(block)
+
+    # Join blocks back with double newlines
+    normalized_content = '\n\n'.join(normalized_blocks)
+
+    # Write back to the same file (or you could choose a new path)
+    if output_path is None:
+        output_path = srt_path
+    with open(output_path, 'w', encoding='utf-8') as f:
+        f.write(normalized_content)
+
+
+
 def extract_callsign(text, patterns=None):
     """
     Extract the first likely callsign or ICAO code from the given text.
@@ -126,9 +209,9 @@ def extract_callsign(text, patterns=None):
     """
     if patterns is None:
         patterns = [
-            r'\b[A-Z]{2,4}\d{1,4}\b',           # e.g., BA123, DLH4567
-            r'\b[A-Z]\d{3,5}\b',                 # e.g., N12345
-            r'\b[A-Z]{2}\d{1,4}[A-Z]?\b',        # e.g., AB123C
+            r'\b[A-Z]{2,4}\d{1,4}\b',                           # e.g., BA123, DLH4567
+            r'\bN(?=[A-Z0-9]{1,5}\b)[A-Z0-9]*\d[A-Z0-9]*\b',    # e.g., N12345 (must contain at least one digit)
+            r'\b[A-Z]{2}\d{1,4}[A-Z]?\b',                       # e.g., AB123C
         ]
 
     normalized = normalize_phonetic(text)

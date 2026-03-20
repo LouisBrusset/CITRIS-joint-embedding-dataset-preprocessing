@@ -9,6 +9,7 @@ description = "The preprocessing code for the CITRIS LLM for ATC dataset. Inputs
 authors = [
     { name = "Louis Brusset", email = "louis.brusset@etu.minesparis.psl.eu" },
 ]
+
 # Python 3.12 required whether you want to use torch-directml (for Intel GPUs) or torch (for CUDA GPUs) => change the dependencies accordingly in the [project.dependencies] section.
 requires-python = ">=3.12, <3.13"       # Python 3.12 only, required for current torch/torchaudio CUDA wheels on Windows & torch-directml wheels for Windows
 
@@ -40,11 +41,12 @@ dependencies = [
 
     # Deep learning dependencies:
     #"torch-directml", # For DirectML GPUs on Windows
-    "torch==2.5.1",    # CUDA build via uv index mapping (cu124)
+    "torch==2.5.1", # CUDA build via uv index mapping (cu124)
     "torchaudio==2.5.1",
 
     # For transcription:
-    "openai-whisper", # compatible python 3.12 & numba
+    "faster-whisper",
+    #"openai-whisper", # compatible python 3.12 & numba
     #"whisperx==3.1.1",
 
     # For audio source separation:
@@ -59,9 +61,8 @@ dependencies = [
     "librosa",
     "soundfile",
     "pydub",
+    "mutagen>=1.47.0",
 
-    # For subtitle processing:
-    "pysrt",
     # For testing:
     "pytest",
     "pytest-cov",
@@ -70,7 +71,6 @@ dependencies = [
     "numba>=0.58.0", # compatible Python 3.12
     "llvmlite>=0.41.0", # compatible Python 3.12
 
-    
     ### Others:
     #"ffmpeg-python",
     #"srt",

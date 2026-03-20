@@ -1,4 +1,6 @@
-from joint_embedding_dataset.audio_transcription.transcript6_srt_generator import SRTGenerator
+import pytest
+
+from joint_embedding_dataset.audio_transcription.transcript6_srt_generator import SRTGenerator, write_absolute_srt
 
 
 def test_add_segment_adds_label_and_increments_index():
@@ -40,3 +42,33 @@ def test_merge_segments_merges_close_segments_with_same_speaker():
     assert merged[0]["text"] == "alpha beta"
     assert merged[0]["start"] == 0.0
     assert merged[0]["end"] == 2.0
+
+
+def test_write_absolute_srt_writes_iso_timestamps(tmp_path):
+    output_path = tmp_path / "absolute.srt"
+    segments = [
+        {"start": 1.25, "end": 2.5, "text": "first"},
+        {"start": 3.0, "end": 4.0, "text": "second"},
+    ]
+
+    write_absolute_srt(
+        segments=segments,
+        recording_start_iso="2026-01-09T21:03:37Z",
+        output_path=str(output_path),
+    )
+
+    content = output_path.read_text(encoding="utf-8")
+    assert "2026-01-09T21:03:38.250+00:00 --> 2026-01-09T21:03:39.500+00:00" in content
+    assert "first" in content
+    assert "second" in content
+
+
+def test_write_absolute_srt_raises_with_missing_start_time(tmp_path):
+    output_path = tmp_path / "absolute.srt"
+
+    with pytest.raises(ValueError):
+        write_absolute_srt(
+            segments=[{"start": 0.0, "end": 1.0, "text": "x"}],
+            recording_start_iso="",
+            output_path=str(output_path),
+        )

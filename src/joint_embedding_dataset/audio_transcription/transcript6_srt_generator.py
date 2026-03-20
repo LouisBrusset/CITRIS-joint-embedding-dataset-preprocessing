@@ -1,56 +1,140 @@
 # Standard library imports
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+from typing import List, Dict, Optional, Tuple
 
-# Local imports
-import pysrt
+#Third-party imports
+from mutagen.id3 import ID3
 
 
-class SRTGenerator:
-    def __init__(self):
-        self.subs = pysrt.SubRipFile()
-        self.sub_index = 1
+
+def read_recording_timestamps(
+        mp3_filepath: str, 
+        verbose: bool = False
+    ) -> Tuple[Optional[str], Optional[str]]:
+    """Reads the recording start and end timestamps from an MP3's metadata.
+
+    Returns a tuple ``(start_time, end_time)`` as strings when available.
+    """
+    try:
+        try:
+            tags = ID3(mp3_filepath)
+        except Exception:
+            print(f"METADATA - No ID3 tags found in {mp3_filepath}")
+            return None, None
+        
+        start_time = None
+        end_time = None
+        for frame in tags.getall('TXXX'):
+            if frame.desc == 'Recording Start Time':
+                start_time = str(frame.text[0])
+                if start_time and end_time:
+                    break
+            if frame.desc == 'Recording End Time':
+                end_time = str(frame.text[0])
+                if start_time and end_time:
+                    break
+        start_str = start_time if start_time else "Not found"
+        end_str = end_time if end_time else "Not found"
+        
+        if verbose:
+            print(f"METADATA - File: {mp3_filepath}")
+            print(f"METADATA -     Recording Start: {start_str}")
+            print(f"METADATA -     Recording End: {end_str}")
+
+        return start_time, end_time
     
-    def add_segment(self, text, start_time, end_time, speaker_label=""):
-        """Add a segment to the SRT file"""
-        sub = pysrt.SubRipItem()
-        sub.index = self.sub_index
-        self.sub_index += 1
-        
-        # Convert seconds to SRT time format
-        start_ms = int(start_time * 1000)
-        end_ms = int(end_time * 1000)
+    except Exception as e:
+        print(f"Error reading {mp3_filepath}: {e}")
+        return None, None
 
-        sub.start = pysrt.SubRipTime(milliseconds=start_ms)
-        sub.end = pysrt.SubRipTime(milliseconds=end_ms)
-        
-        # Add speaker label if provided
-        if speaker_label:
-            text = f"[{speaker_label}] {text}"
-        
-        sub.text = text.strip()
-        self.subs.append(sub)
+
+def write_or_add_srt(
+        segments: List[Dict],
+        output_path: str,
+        method: str = "w",
+    ) -> None:
+    """
+    Write SRT using relative timecodes from segments.
+
+    Args:
+        segments: List of transcription segments with 'start', 'end', 'text' and 'words' keys.
+        recording_start_iso: ISO 8601 string of the recording start time (e.g., "2024-01-01T12:00:00Z").
+        output_path: Path to save the generated SRT file.
+        method: File write mode - "w" to overwrite or "a" to append to existing SRT.
+    """
+    if method == "a":
+        try:
+            with open(output_path, "r", encoding="utf-8") as fh:
+                content = fh.read().strip()
+                if content:
+                    last_block = content.split("\n\n")[-1]
+                    last_index = int(last_block.split("\n")[0])
+                else:
+                    last_index = 0
+        except FileNotFoundError:
+            raise FileNotFoundError(f"Cannot append to {output_path} because it does not exist.")
+    else:
+        last_index = 0
     
-    def save(self, output_path):
-        """Save the SRT file"""
-        self.subs.save(output_path, encoding='utf-8')
-    
-    def merge_segments(self, segments, min_gap=1.0):
-        """Merge segments that are too close"""
-        if not segments:
-            return
-        
-        merged = []
-        current = segments[0].copy()
-        
-        for seg in segments[1:]:
-            gap = seg['start'] - current['end']
-            if gap <= min_gap and current.get('speaker') == seg.get('speaker'):
-                # Merge segments
-                current['text'] += ' ' + seg['text']
-                current['end'] = seg['end']
-            else:
-                merged.append(current)
-                current = seg.copy()
-        
-        merged.append(current)
-        return merged
+    with open(output_path, method, encoding="utf-8") as fh:
+        for idx, segment in enumerate(segments, 1):
+            abs_start = timedelta(seconds=segment["start"])
+            abs_end = timedelta(seconds=segment["end"])
+
+            fh.write(f"{last_index + idx}\n")
+            fh.write(f"{abs_start} --> {abs_end}\n")
+            fh.write(f"{segment['text'].strip()}\n\n")
+
+
+
+def write_or_add_srt_absolute_timestamps(
+        segments: List[Dict], 
+        recording_start_iso: str, 
+        output_path: str,
+        method: str = "w",
+    ) -> None:
+    """
+    Write SRT using absolute UTC timestamps from a recording start datetime.
+
+    Args:
+        segments: List of transcription segments with 'start', 'end', 'text' and 'words' keys.
+        recording_start_iso: ISO 8601 string of the recording start time (e.g., "2024-01-01T12:00:00Z").
+        output_path: Path to save the generated SRT file.
+        method: File write mode - "w" to overwrite or "a" to append to existing SRT.
+    """
+    if not recording_start_iso:
+        raise ValueError("Recording start time is required to build absolute timestamps")
+
+    normalized_start = recording_start_iso.strip().replace("Z", "+00:00").replace(" UTC", "")
+    try:
+        start_dt = datetime.fromisoformat(normalized_start)
+    except ValueError as exc:
+        raise ValueError(f"Recording start time is not a valid ISO timestamp: {recording_start_iso}") from exc
+
+    if start_dt.tzinfo is None:
+        start_dt = start_dt.replace(tzinfo=timezone.utc)
+    else:
+        start_dt = start_dt.astimezone(timezone.utc)
+
+    if method == "a":
+        try:
+            with open(output_path, "r", encoding="utf-8") as fh:
+                content = fh.read().strip()
+                if content:
+                    last_block = content.split("\n\n")[-1]
+                    last_index = int(last_block.split("\n")[0])
+                else:
+                    last_index = 0
+        except FileNotFoundError:
+            raise FileNotFoundError(f"Cannot append to {output_path} because it does not exist.")
+    else:
+        last_index = 0
+
+    with open(output_path, method, encoding="utf-8") as fh:
+        for idx, segment in enumerate(segments, 1):
+            abs_start = start_dt + timedelta(seconds=segment["start"])
+            abs_end = start_dt + timedelta(seconds=segment["end"])
+
+            fh.write(f"{last_index + idx}\n")
+            fh.write(f"{abs_start.isoformat(timespec='milliseconds')} --> {abs_end.isoformat(timespec='milliseconds')}\n")
+            fh.write(f"{segment['text'].strip()}\n\n")
