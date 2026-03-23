@@ -33,6 +33,7 @@ htmlcov/
 ### User generated files
 ## Large datasets
 #
+dump
 data/*
 results/*
 models/*

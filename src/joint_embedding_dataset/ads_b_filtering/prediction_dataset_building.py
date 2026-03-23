@@ -214,9 +214,15 @@ def process_adsb_files(
 
 file_paths = [
     config.INPUT_DIR / "flight_log-0.csv",
-    config.INPUT_DIR / "flight_log-0.csv",
-    config.INPUT_DIR / "flight_log-0.csv",
+    config.INPUT_DIR / "flight_log-1.csv",
+    config.INPUT_DIR / "flight_log-2.csv",
+    config.INPUT_DIR / "flight_log-3.csv",
+    config.INPUT_DIR / "flight_log-4.csv",
+    config.INPUT_DIR / "flight_log-5.csv",
+    config.INPUT_DIR / "flight_log-6.csv",
+    config.INPUT_DIR / "flight_log-7.csv",
+    config.INPUT_DIR / "flight_log-8.csv",
 ]
 output_path=config.OUTPUT_DIR / "trajectories_2.nc"
 
-process_adsb_files(file_paths, offset=100, output_path=output_path)
+process_adsb_files(file_paths, offset=5, output_path=output_path)
