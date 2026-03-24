@@ -1,10 +1,15 @@
 # Standard library imports
 from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Optional, Tuple
+from pathlib import Path
 
 #Third-party imports
 from mutagen.id3 import ID3
 
+# Local imports 
+from joint_embedding_dataset.audio_transcription.transcript0_config import config
+from joint_embedding_dataset.audio_transcription.transcript0_utils import recover_audio_filename
+from joint_embedding_dataset.audio_transcription.transcript5_audio_transcriptor import WhisperTranscriber
 
 
 def read_recording_timestamps(
@@ -138,3 +143,36 @@ def write_or_add_srt_absolute_timestamps(
             fh.write(f"{last_index + idx}\n")
             fh.write(f"{abs_start.isoformat(timespec='milliseconds')} --> {abs_end.isoformat(timespec='milliseconds')}\n")
             fh.write(f"{segment['text'].strip()}\n\n")
+
+
+
+# Creat a big SRT with many mp3 files
+def create_srt_from_directory(directory: str, start_time: float, end_time: float, output_path: str = config.OUTPUT_DIR / "transcript.srt") -> None:
+
+
+
+    path_list = recover_audio_filename(Path(directory), start_time, end_time)
+
+    model = WhisperTranscriber(
+        model_size = config.WHISPER_MODEL,
+        model_path = None,
+        device=None,
+        force_cpu = False
+    )
+
+    result= model.transcribe_file(path_input)
+    segments = result["segments"]
+    metadata = result["metadata"]
+    #print(segments)
+
+    recording_start, recording_end = read_recording_timestamps(path_input, verbose=True)
+
+    #write_or_add_srt(segments, config.OUTPUT_DIR / "koak_20260206_204426.srt")
+    write_or_add_srt_absolute_timestamps(segments, recording_start, config.OUTPUT_DIR / "koak_20260206_204426.srt")
+
+
+
+def srt_creation_wrapper():
+
+    start_time = datetime(2026, 2, 6, 5, 41, 42, tzinfo=timezone.utc).timestamp()
+    end_time = datetime(2026, 2, 11, 20, 44, 54, tzinfo=timezone.utc).timestamp()

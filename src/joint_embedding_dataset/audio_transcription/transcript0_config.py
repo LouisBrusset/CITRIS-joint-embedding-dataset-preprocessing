@@ -40,7 +40,8 @@ def get_available_device(force_device=None):
 class Config:
     # Paths
     BASE_DIR = Path(__file__).parent
-    INPUT_DIR = BASE_DIR.parent.parent.parent / "data" / "raw_audio"
+    #INPUT_DIR = BASE_DIR.parent.parent.parent / "data" / "raw_audio"
+    INPUT_DIR = Path("D:/dataset_joint_voice_trajectory_test/voice_koak_app3_22_2026")
     OUTPUT_DIR = BASE_DIR.parent.parent.parent / "results" / "transcriptions"
     TEMP_DIR = OUTPUT_DIR / "temp"
     MODELS_DIR = BASE_DIR.parent.parent.parent / "models"
@@ -54,11 +55,11 @@ class Config:
 
     # Use local models cache under ./models/huggingface
     os.environ.setdefault("HF_HOME", str(HF_MODELS_DIR))
-    os.environ.setdefault("HUGGINGFACE_HUB_CACHE", str(HF_MODELS_DIR / "hub"))
+    os.environ.setdefault("HUGGINGFACE_HUB_CACHE", str(HF_MODELS_DIR))
     os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS", "1")
     os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
-    # Whisper cache directory
-    os.environ.setdefault("XDG_CACHE_HOME", str(MODELS_DIR / "whisper"))
+    # Whisper cache directory (./models/whisper)
+    os.environ.setdefault("XDG_CACHE_HOME", str(WSP_MODELS_DIR))
 
     # Huggingface API token
     # Obtain your token at https://huggingface.co/settings/tokens
