@@ -4,7 +4,7 @@ import netCDF4 as nc
 from joint_embedding_dataset.ads_b_filtering.ads_b_config import config
 
 # Dataset analysis
-with nc.Dataset(config.OUTPUT_DIR / "trajectories_2.nc", 'r') as ds:
+with nc.Dataset(config.OUTPUT_DIR / "trajectories_test.nc", 'r') as ds:
     
     # for the 1st sample, print all variables and their values
     #for sample_index in [0, 500]:

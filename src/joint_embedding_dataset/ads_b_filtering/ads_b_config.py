@@ -14,5 +14,7 @@ class Config:
 
     # Pipeline parameters
     SAVE_INTERMEDIATE = True
+    SPEED_IN_CARTESIAN = True
+    POS_IN_CARTESIAN = True
 
 config = Config()
