@@ -81,8 +81,9 @@ class Config:
     }
 
     # Whisper parameters - ATC-specific
+    TRANSCRIPTION_MODEL = "whisper"  # "whisper" or "wav2vect2"
     WHISPER_MODEL = "large-v3"  # Choose between "small", "medium", "large-v2", "large-v3", etc. based on resources
-    WHISPER_LANGUAGE = "en"
+    SOURCE_LANGUAGE = "en"
     INITIAL_PROMPT = "ATC communication, pilot, tower, clear, runway, heading, altitude"
 
     # Others

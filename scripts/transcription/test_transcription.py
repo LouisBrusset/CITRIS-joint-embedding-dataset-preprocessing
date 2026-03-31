@@ -11,7 +11,8 @@ from joint_embedding_dataset.audio_transcription.transcript5_audio_transcriptor 
 from joint_embedding_dataset.audio_transcription.transcript6_srt_generator import write_or_add_srt, write_or_add_srt_absolute_timestamps, read_recording_timestamps
 
 
-path_input = config.INPUT_DIR / "koak_20260206_204426.mp3"
+#path_input = config.INPUT_DIR / "koak_20260206_204426.mp3"
+path_input = Path("./data/raw_audio/koak_20260206_204426.mp3")
 
 model = WhisperTranscriber(
     model_size = config.WHISPER_MODEL,
@@ -23,12 +24,13 @@ model = WhisperTranscriber(
 result= model.transcribe_file(path_input)
 segments = result["segments"]
 metadata = result["metadata"]
-#print(segments)
+print(segments)
 
+"""
 recording_start, recording_end = read_recording_timestamps(path_input, verbose=True)
 
 #write_or_add_srt(segments, config.OUTPUT_DIR / "koak_20260206_204426.srt")
-write_or_add_srt_absolute_timestamps(segments, recording_start, config.OUTPUT_DIR / "koak_20260206_204426.srt")
+write_or_add_srt_absolute_timestamps(segments, recording_start, config.OUTPUT_DIR / "koak_20260206_204426__2.srt")
 
 
 new_segment = {
@@ -43,4 +45,4 @@ new_segment = {
 
 #write_or_add_srt([new_segment], config.OUTPUT_DIR / "koak_20260206_204426.srt", method="a")
 write_or_add_srt_absolute_timestamps([new_segment], recording_start, config.OUTPUT_DIR / "koak_20260206_204426.srt", method="a")
-
+"""

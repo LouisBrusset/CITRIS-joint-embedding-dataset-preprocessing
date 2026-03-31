@@ -25,7 +25,11 @@ def read_recording_timestamps(
             tags = ID3(mp3_filepath)
         except Exception:
             print(f"METADATA - No ID3 tags found in {mp3_filepath}")
-            return None, None
+            # take the filename as a fallback and try to parse timestamps from it
+            filename = Path(mp3_filepath).stem  # Get the filename without extension e.g. "koak_20260206_204426"
+            start_time = filename[-15:]  # Extract the timestamp part (YYYYMMDD_HHMMSS) e.g. ""20260206_204426"
+            start_time = datetime.strptime(start_time, "%Y%m%d_%H%M%S").replace(tzinfo=timezone.utc)   # e.g. "2026-02-06 20:44:26+00:00"
+            return str(start_time), None
         
         start_time = None
         end_time = None
@@ -90,6 +94,8 @@ def write_or_add_srt(
             fh.write(f"{abs_start} --> {abs_end}\n")
             fh.write(f"{segment['text'].strip()}\n\n")
 
+    return None
+
 
 
 def write_or_add_srt_absolute_timestamps(
@@ -147,11 +153,16 @@ def write_or_add_srt_absolute_timestamps(
 
 
 # Creat a big SRT with many mp3 files
-def create_srt_from_directory(directory: str, start_time: float, end_time: float, output_path: str = config.OUTPUT_DIR / "transcript.srt") -> None:
+def create_srt_from_directory(
+        input_directory: str, 
+        start_time: float, 
+        end_time: float, 
+        output_path: str = config.OUTPUT_DIR / "transcript.srt", 
+        verbose: bool = True
+        ) -> None:
 
-
-
-    path_list = recover_audio_filename(Path(directory), start_time, end_time)
+    path_list = recover_audio_filename(Path(input_directory), start_time, end_time)
+    print(len(path_list), "files found for SRT creation.")
 
     model = WhisperTranscriber(
         model_size = config.WHISPER_MODEL,
@@ -160,19 +171,40 @@ def create_srt_from_directory(directory: str, start_time: float, end_time: float
         force_cpu = False
     )
 
-    result= model.transcribe_file(path_input)
-    segments = result["segments"]
-    metadata = result["metadata"]
-    #print(segments)
+    for path_input in path_list:
+        result= model.transcribe_file(path_input)
+        if verbose:
+            print(f"Transcribed {path_input} with {len(result['segments'])} segments.")
+        segments = result["segments"]
+        recording_start, _ = read_recording_timestamps(path_input, verbose=verbose)
+        write_or_add_srt_absolute_timestamps(
+            segments, 
+            recording_start, 
+            output_path, 
+            method="a" if output_path.exists() else "w"
+        )
+    return None
 
-    recording_start, recording_end = read_recording_timestamps(path_input, verbose=True)
-
-    #write_or_add_srt(segments, config.OUTPUT_DIR / "koak_20260206_204426.srt")
-    write_or_add_srt_absolute_timestamps(segments, recording_start, config.OUTPUT_DIR / "koak_20260206_204426.srt")
 
 
+def srt_creation_wrapper(verbose: bool = True) -> None:
 
-def srt_creation_wrapper():
+    # start_time = datetime(2026, 2, 6, 5, 41, 42, tzinfo=timezone.utc).timestamp()
+    start_time = datetime(2026, 2, 7, 4, 15, 10, tzinfo=timezone.utc).timestamp()
+    end_time = datetime(2026, 2, 7, 20, 44, 54, tzinfo=timezone.utc).timestamp()
+    create_srt_from_directory(
+        input_directory=config.INPUT_DIR, 
+        start_time=start_time, 
+        end_time=end_time, 
+        output_path=config.OUTPUT_DIR / "transcript_1.srt",
+        verbose=verbose
+    )
+    return None
 
-    start_time = datetime(2026, 2, 6, 5, 41, 42, tzinfo=timezone.utc).timestamp()
-    end_time = datetime(2026, 2, 11, 20, 44, 54, tzinfo=timezone.utc).timestamp()
+
+if __name__ == "__main__":
+    srt_creation_wrapper(verbose=True)
+
+
+
+

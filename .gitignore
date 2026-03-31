@@ -15,7 +15,7 @@ env/
 ./uv.lock
 
 # IDEs
-.vscode/
+#.vscode/
 *.swp
 
 # Jupyter

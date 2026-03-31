@@ -1,19 +1,17 @@
 # Standard library imports
 from pathlib import Path
 import os
-from typing import Any, Dict, List, Tuple, Union
+from typing import Any, Dict, List, Tuple, Union, Optional
 
 # Third-party imports
 import numpy as np
 import librosa
 import torch
-
 from faster_whisper import WhisperModel
 
 # Local imports
 from joint_embedding_dataset.audio_transcription.transcript0_config import config
 from joint_embedding_dataset.audio_transcription.transcript0_utils import save_intermediate
-from joint_embedding_dataset.audio_transcription.transcript1_audio_processor import AudioProcessor
 
 
 
@@ -21,7 +19,7 @@ class WhisperTranscriber:
     def __init__(
             self, 
             model_size: str = config.WHISPER_MODEL,
-            model_path: Path = None,
+            model_path: Optional[Path] = None,
             device=None,
             force_cpu: bool = False,
         ) -> None:
@@ -82,7 +80,7 @@ class WhisperTranscriber:
     @staticmethod
     def _choose_whisper_model(
             model_type: str = config.WHISPER_MODEL, 
-            model_path: Path = None
+            model_path: Optional[Path] = None
         ) -> str:
         """
         Resolve model identifier/path for faster-whisper.
@@ -116,7 +114,7 @@ class WhisperTranscriber:
     def _prepare_audio_input(
             self, 
             audio_input: Union[np.ndarray, str, Path], 
-            sr: int = None
+            sr: Optional[int] = None
         ) -> Tuple[Union[np.ndarray, str], int]:
         """Prepare audio input for faster-whisper (path string or float32 array at target SR)."""
         target_sr = config.TARGET_SAMPLE_RATE
@@ -129,7 +127,7 @@ class WhisperTranscriber:
             raise ValueError("sr is required when audio_input is a numpy array")
 
         # Convert to float32 and mono if more than 1 channel detected
-        audio = audio.astype(np.float32)
+        audio = audio_input.astype(np.float32)
         if audio.ndim > 1:
             audio = np.mean(audio, axis=0).astype(np.float32)
         # Resample if sampling rate doesn't match target
@@ -166,8 +164,8 @@ class WhisperTranscriber:
     def transcribe(
                 self, 
                 audio_input: Union[np.ndarray, str, Path],
-                sr: int = None, 
-                language: str =config.WHISPER_LANGUAGE, 
+                sr: Optional[int] = None, 
+                language: str =config.SOURCE_LANGUAGE, 
                 apply_vad: bool = True
             ) -> Dict[str, Any]:
         """Run faster-whisper with optional VAD and return only Whisper output object."""
@@ -204,10 +202,11 @@ class WhisperTranscriber:
             save_intermediate(output, config.TEMP_DIR / "whisper_output.json")
         return output
 
-    def transcribe_segment(self, audio, sr=16000, language=config.WHISPER_LANGUAGE, apply_vad=True):
+    def transcribe_segment(self, audio, sr=16000, language=config.SOURCE_LANGUAGE, apply_vad=True):
         """Backward-compatible wrapper for in-memory audio transcription."""
         return self.transcribe(audio, sr=sr, language=language, apply_vad=apply_vad)
 
-    def transcribe_file(self, audio_path, language=config.WHISPER_LANGUAGE, apply_vad=True):
+    def transcribe_file(self, audio_path, language=config.SOURCE_LANGUAGE, apply_vad=True):
         """Backward-compatible wrapper for file transcription."""
         return self.transcribe(Path(audio_path), language=language, apply_vad=apply_vad)
+
