@@ -41,6 +41,8 @@ models/*
 !models/.gitkeep
 !results/.gitkeep
 
+scripts/random_script/data/temp/*
+
 ## Token files
 #
 src/joint_embedding_dataset/audio_transcription/huggingface_token.json

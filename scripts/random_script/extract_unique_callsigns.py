@@ -1,6 +1,7 @@
+# Stadard library imports
 from pathlib import Path
 
-import numpy as np
+# Third-party imports
 import pandas as pd
 
 def find_unique_callsigns_one_csv(path):
@@ -28,7 +29,7 @@ if __name__ == "__main__":
     print(f"Unique callsigns: {len(unique_callsigns)}")
 
     # store the unique callsigns in a text file
-    with open( Path(__file__).parent / "data/unique_callsigns.txt", 'w') as f:
+    with open(Path(__file__).parent / "data/unique_callsigns.txt", 'w') as f:
         i = 0
         for callsign in list(unique_callsigns):
             if type(callsign) is not float:  # ignore NaN values

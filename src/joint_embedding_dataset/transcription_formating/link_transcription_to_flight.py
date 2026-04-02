@@ -12,9 +12,9 @@ from joint_embedding_dataset.transcription_formating.srt_config import config
 
 # Mapping of phonetic words (case-insensitive) to their letter/digit equivalents
 # Also, mapping of telephony words to 3-letter codes (from FAA data)
-with open(Path(__file__).parent / "phonetic_to_alphanumeric.json", 'r', encoding='utf-8') as f:
+with open(Path(__file__).parent / "vocabulary_mapping/phonetic_to_alphanumeric.json", 'r', encoding='utf-8') as f:
     PHONETIC_MAP = json.load(f)
-with open(Path(__file__).parent / "telephony_to_3ltr.json", 'r', encoding='utf-8') as f:
+with open(Path(__file__).parent / "vocabulary_mapping/telephony_to_3ltr.json", 'r', encoding='utf-8') as f:
     CALLSIGN_MAP = json.load(f)
 
 # Set of phonetic words for fast lookup (lowercase)
@@ -27,91 +27,33 @@ COMPANY_REPLACEMENTS = [
 
 
 
-
-def normalize_phonetic(text):
+def normalize_phonetic(text: str) -> str:
     """
-    Replace sequences of spoken phonetic alphabet words and number words
-    with their concatenated alphanumeric representation.
-
-    Example:
-    >>> normalize_phonetic("the aircraft charlie Bravo six one three four is climbing")
-    "the aircraft CB6134 is climbing"
+    Replace phonetic words with their alphanumeric equivalent and merge contiguous
+    mapped terms into one token (e.g. "charlie bravo six one" -> "CB61").
     """
-    # Tokenize: split into words (alphanumeric sequences) and non-word punctuation
-    # This regex captures words as sequences of letters/digits, and punctuation as separate tokens.
-    tokens = re.findall(r"\w+|[^\w\s]", text)
+    token_pattern = re.compile(r"[A-Za-z]+|[^A-Za-z]+")
+    tokens = token_pattern.findall(text)
 
-    result_tokens = []
-    i = 0
-    while i < len(tokens):
-        token = tokens[i]
-        # Check if current token is a phonetic word (case-insensitive)
-        if token.lower() in AEROALPHABET_WORDS:
-            # Start of a potential phonetic sequence
-            seq_tokens = []
-            while i < len(tokens) and tokens[i].lower() in AEROALPHABET_WORDS:
-                seq_tokens.append(tokens[i])
-                i += 1
-            # Convert the sequence to a single alphanumeric string
-            combined = ''.join(PHONETIC_MAP[tok.lower()] for tok in seq_tokens)
-            result_tokens.append(combined)
-        else:
-            # Not a phonetic word, keep as is
-            result_tokens.append(token)
-            i += 1
+    result = []
+    compacted = []
 
-    # Join tokens back into a string. We need to insert spaces between words
-    # but not before punctuation. A simple heuristic: add space before tokens
-    # that are alphanumeric and not preceded by punctuation, etc.
-    # For simplicity, we join with a space and then clean up extra spaces around punctuation.
-    joined = ' '.join(result_tokens)
-    # Remove spaces before punctuation (e.g., "word ," -> "word,")
-    joined = re.sub(r'\s+([^\w\s])', r'\1', joined)
-    return joined
+    for token in tokens:
+        if token.isalpha():
+            mapped = PHONETIC_MAP.get(token.lower())
+            if mapped is not None:
+                compacted.append(str(mapped).upper())
+                continue
 
+        if compacted:
+            result.append("".join(compacted))
+            compacted = []
+        result.append(token)
 
-def replace_phonetic_in_srt(srt_path, output_path=None):
-    """
-    Read an SRT file, normalize phonetic sequences in the text, and write back.
-    This is a utility function to clean up SRT files after transcription.
+    if compacted:
+        result.append("".join(compacted))
 
-    Args:
-        srt_path (str or Path): Path to the input SRT file.
-        output_path (str or Path, optional): Path to save the normalized SRT file.
-            If None, it will overwrite the original file.
-    """
-    with open(srt_path, 'r', encoding='utf-8') as f:
-        content = f.read()
-
-    # Split into blocks (separated by blank lines)
-    blocks = re.split(r'\n\s*\n', content.strip())
-    normalized_blocks = []
-    for block in blocks:
-        lines = block.splitlines()
-        if len(lines) >= 3:
-            # First line: index
-            index = lines[0]
-            # Second line: timestamp
-            timestamp = lines[1]
-            # Remaining lines: text
-            text_lines = lines[2:]
-            text = ' '.join(text_lines)
-            normalized_text = normalize_phonetic(text)
-            normalized_block = f"{index}\n{timestamp}\n{normalized_text}"
-            normalized_blocks.append(normalized_block)
-        else:
-            # Not a valid block, keep as is
-            normalized_blocks.append(block)
-
-    # Join blocks back with double newlines
-    normalized_content = '\n\n'.join(normalized_blocks)
-
-    # Write back to the same file (or you could choose a new path)
-    if output_path is None:
-        output_path = srt_path
-    with open(output_path, 'w', encoding='utf-8') as f:
-        f.write(normalized_content)
-
+    return "".join(result)
 
 
 def extract_callsign(text, patterns=None):
@@ -291,8 +233,9 @@ def detect_callsigns(content: str, temporary_saving: bool = False) -> list:
         - 1-4 digits + 1 letter (e.g., "N1234A")
         - 1-3 digits + 2 letters (e.g., "N123AB")
     
-    Process: Parse SRT blocks, clean text (remove spaces/commas), process consecutive pairs,
-    search for callsign patterns, and return detected callsigns with timestamps.
+    Process: Parse SRT blocks, clean text while preserving token boundaries,
+    process each block and consecutive pairs, search for callsign patterns,
+    and return detected callsigns with timestamps.
     
     Args:
         content (str): SRT file content with transcriptions.
@@ -330,6 +273,65 @@ def detect_callsigns(content: str, temporary_saving: bool = False) -> list:
 
         return replaced_text
 
+    def _tokenize_for_callsigns(text: str) -> list[str]:
+        """Keep alphanumeric chunks only to avoid accidental cross-word matches."""
+        return re.findall(r"[A-Z0-9]+", text.upper())
+
+    def _is_valid_suffix_char_group(token: str) -> bool:
+        """Allowed suffix chunks: numbers or single letters (ATC spelling style)."""
+        return token.isdigit() or (len(token) == 1 and token.isalpha())
+
+    def _extract_commercial_candidates(tokens: list[str], telephony_codes: set[str]) -> set[str]:
+        candidates = set()
+
+        for idx, token in enumerate(tokens):
+            # Compact form, e.g. AAL123 or DAL45A.
+            if len(token) >= 4 and token[:3] in telephony_codes and token.isalnum():
+                suffix = token[3:]
+                if 1 <= len(suffix) <= 4 and any(ch.isdigit() for ch in suffix):
+                    candidates.add(token[:3] + suffix)
+
+            # Split form, e.g. AAL 123 or AAL 1 2 3 A.
+            if len(token) == 3 and token in telephony_codes:
+                if idx + 1 < len(tokens):
+                    next_token = tokens[idx + 1]
+                    if next_token.isalnum() and 1 <= len(next_token) <= 4 and any(ch.isdigit() for ch in next_token):
+                        candidates.add(token + next_token)
+
+                suffix_parts = []
+                look_ahead_idx = idx + 1
+                while look_ahead_idx < len(tokens) and len("".join(suffix_parts)) < 4:
+                    part = tokens[look_ahead_idx]
+                    if not _is_valid_suffix_char_group(part):
+                        break
+                    if len("".join(suffix_parts)) + len(part) > 4:
+                        break
+                    suffix_parts.append(part)
+                    look_ahead_idx += 1
+
+                suffix_joined = "".join(suffix_parts)
+                if suffix_joined and any(ch.isdigit() for ch in suffix_joined):
+                    candidates.add(token + suffix_joined)
+
+        return candidates
+
+    def _extract_ga_candidates(tokens: list[str]) -> set[str]:
+        candidates = set()
+
+        # Compact form, e.g. N12345, N1234A, N123AB.
+        compact_pattern = re.compile(r"^N(?:[0-9]{1,5}|[0-9]{1,4}[A-Z]|[0-9]{1,3}[A-Z]{2})$")
+        for token in tokens:
+            if compact_pattern.match(token):
+                candidates.add(token)
+
+        # Split form, e.g. N 123AB.
+        split_suffix_pattern = re.compile(r"^(?:[0-9]{1,5}|[0-9]{1,4}[A-Z]|[0-9]{1,3}[A-Z]{2})$")
+        for idx, token in enumerate(tokens[:-1]):
+            if token == "N" and split_suffix_pattern.match(tokens[idx + 1]):
+                candidates.add("N" + tokens[idx + 1])
+
+        return candidates
+
     # Step 1: Parse SRT blocks
     blocks = re.split(r'\n\s*\n', content.strip())
     parsed_blocks = []
@@ -358,9 +360,9 @@ def detect_callsigns(content: str, temporary_saving: bool = False) -> list:
     if not parsed_blocks:
         return []
 
-    # Step 1 (continued): Remove spaces and commas from text, save if requested
+    # Step 1 (continued): Keep only alnum and spaces to preserve token boundaries.
     for block in parsed_blocks:
-        block["text_cleaned"] = re.sub(r'[\s,]', '', block["text"]).upper()
+        block["text_cleaned"] = re.sub(r'[^A-Z0-9\s]', ' ', block["text"]).upper()
 
     if temporary_saving:
         temp_content = "\n\n".join(
@@ -371,65 +373,47 @@ def detect_callsigns(content: str, temporary_saving: bool = False) -> list:
         with open(temp_path, 'w', encoding='utf-8') as f:
             f.write(temp_content)
 
-    # Step 2: Build patterns and process consecutive pairs
-    # Commercial airlines: 3-letter code + 1-4 alphanumeric characters (max 7 chars total).
+    # Step 2: Build patterns and process each block + consecutive pairs.
+    # Commercial airlines: 3-letter code + 1-4 alphanumeric characters (max 7 chars total)
+    # with at least one digit in suffix to avoid lexical false positives.
     telephony_codes = {code.upper() for code in TELEPHONY_WORDS if len(str(code)) == 3}
-
-    # GA aircraft: N followed by patterns
-    # - 1-5 digits (e.g., N12345)
-    # - 1-4 digits + 1 letter (e.g., N1234A)
-    # - 1-3 digits + 2 letters (e.g., N123AB)
-    # Using positive lookahead to ensure we capture the full pattern
-    ga_pattern = re.compile(r'N([0-9]{1,5}(?![A-Z])|[0-9]{1,4}[A-Z](?![A-Z])|[0-9]{1,3}[A-Z]{2})')
 
     detected_callsigns = []
     seen_callsigns = set()  # For deduplication
+
+    def _push_candidate(callsign: str, call_type: str, start_str: str, end_str: str) -> None:
+        if callsign in seen_callsigns:
+            return
+        detected_callsigns.append({
+            'start': start_str,
+            'end': end_str,
+            'callsign': callsign,
+            'type': call_type,
+        })
+        seen_callsigns.add(callsign)
+
+    # Evaluate each block alone first.
+    for block in parsed_blocks:
+        tokens = _tokenize_for_callsigns(block["text_cleaned"])
+        for callsign in _extract_commercial_candidates(tokens, telephony_codes):
+            _push_candidate(callsign, 'commercial', block["start_str"], block["end_str"])
+        for callsign in _extract_ga_candidates(tokens):
+            _push_candidate(callsign, 'ga', block["start_str"], block["end_str"])
 
     # Process consecutive pairs of blocks
     for i in range(len(parsed_blocks) - 1):
         prev_block = parsed_blocks[i]
         curr_block = parsed_blocks[i + 1]
 
-        # Concatenate cleaned text from consecutive blocks
-        combined_text = prev_block["text_cleaned"] + curr_block["text_cleaned"]
+        # Keep a separator between blocks to preserve boundaries.
+        combined_text = f"{prev_block['text_cleaned']} {curr_block['text_cleaned']}"
+        tokens = _tokenize_for_callsigns(combined_text)
 
-        # Search commercial callsigns using linear scan (faster than giant regex alternation).
-        for pos in range(0, max(0, len(combined_text) - 3)):
-            code = combined_text[pos:pos + 3]
-            if code not in telephony_codes:
-                continue
+        for callsign in _extract_commercial_candidates(tokens, telephony_codes):
+            _push_candidate(callsign, 'commercial', prev_block["start_str"], curr_block["end_str"])
 
-            suffix = []
-            j = pos + 3
-            while j < len(combined_text) and len(suffix) < 4 and combined_text[j].isalnum():
-                suffix.append(combined_text[j])
-                j += 1
-
-            if not suffix:
-                continue
-
-            callsign = code + "".join(suffix)
-            if len(callsign) <= 7 and callsign not in seen_callsigns:
-                detected_callsigns.append({
-                    'start': prev_block["start_str"],
-                    'end': curr_block["end_str"],
-                    'callsign': callsign,
-                    'type': 'commercial',
-                })
-                seen_callsigns.add(callsign)
-
-        # Search for GA callsigns (N required)
-        for match in ga_pattern.finditer(combined_text):
-            suffix = match.group(1)
-            callsign = 'N' + suffix
-            if len(callsign) <= 6 and callsign not in seen_callsigns:  # Valid N-number length
-                detected_callsigns.append({
-                    'start': prev_block["start_str"],
-                    'end': curr_block["end_str"],
-                    'callsign': callsign,
-                    'type': 'ga',
-                })
-                seen_callsigns.add(callsign)
+        for callsign in _extract_ga_candidates(tokens):
+            _push_candidate(callsign, 'ga', prev_block["start_str"], curr_block["end_str"])
 
     # Sort by start time
     detected_callsigns.sort(key=lambda x: x['start'])
