@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Optional
 
 # Local imports
-from joint_embedding_dataset.transcription_formating.srt_config import config 
+from joint_embedding_dataset.multimodal_linking.srt_config import config 
 
 
 

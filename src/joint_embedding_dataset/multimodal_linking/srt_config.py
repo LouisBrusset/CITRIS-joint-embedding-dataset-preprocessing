@@ -1,0 +1,40 @@
+# Standard library imports
+from pathlib import Path
+
+
+
+class Config:
+    # Paths
+    ROOT_DIR = Path(__file__).parent.parent.parent.parent
+    BASE_DIR = Path(__file__).parent
+    INPUT_DIR = ROOT_DIR / "results" / "transcriptions"
+    OTHER_DATA_DIR = ROOT_DIR / "data" / "others"
+    OUTPUT_DIR = ROOT_DIR / "results" / "transcriptions_normalized"
+    TEMP_DIR = OUTPUT_DIR / "temp"
+    LINKING_OUTPUT_DIR = ROOT_DIR / "results" / "multimodal_linking"
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    TEMP_DIR.mkdir(parents=True, exist_ok=True)
+    LINKING_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+    # Pipeline parameters
+    SAVE_INTERMEDIATE = True
+
+    # Input files used by flight-to-transcription linking
+    DEFAULT_TRANSCRIPTION_FILE = INPUT_DIR / "transcript_20260206_054142__20260207_204454.srt"
+    DEFAULT_FLIGHTS_FILE = OTHER_DATA_DIR / "flight_callsigns.csv"
+
+    # Search window around each ADS-B event
+    SEARCH_WINDOW_BEFORE_MINUTES = 10
+    SEARCH_WINDOW_AFTER_HOURS = 2
+
+    # Matching behavior
+    ENABLE_CONSECUTIVE_PAIR_SEARCH = True
+    MIN_SUFFIX_CHARS_FOR_PARTIAL = 2
+    MAX_SUFFIX_CHARS_FOR_PARTIAL = 4
+
+    # Output files
+    DEFAULT_LINKING_RESULTS_FILE = LINKING_OUTPUT_DIR / "flight_to_transcription_matches.json"
+
+
+
+config = Config()
