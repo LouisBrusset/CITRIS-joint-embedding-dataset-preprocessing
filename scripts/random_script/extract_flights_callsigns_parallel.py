@@ -10,7 +10,7 @@ from typing import Any, Iterable, cast
 import pandas as pd
 
 INPUT_COLUMNS = ["icao24", "callsign", "timestamp"]
-OUTPUT_COLUMNS = ["icao24", "callsign", "timestamp"]
+OUTPUT_COLUMNS = ["icao24", "callsign", "timestamp_start", "timestamp_end"]
 MAX_GAP = pd.Timedelta(hours=1)
 SCRIPT_DATA_DIR = Path(__file__).parent / "data"
 TEMP_RESULTS_DIR = SCRIPT_DATA_DIR / "temp"
@@ -76,15 +76,21 @@ def _extract_unique_flights_from_file(input_path: Path, output_path: Path) -> in
             or _callsign_changed(row.callsign_norm, previous_row.callsign_norm)
             or (row.timestamp - previous_row.timestamp) > MAX_GAP
         ):
+            if kept_rows:
+                kept_rows[-1]["timestamp_end"] = previous_row.timestamp
             kept_rows.append(
                 {
                     "icao24": row.icao24,
                     "callsign": row.callsign_norm,
-                    "timestamp": row.timestamp,
+                    "timestamp_start": row.timestamp,
+                    "timestamp_end": pd.NaT,
                 }
             )
 
         previous_row = row
+
+    if kept_rows and previous_row is not None:
+        kept_rows[-1]["timestamp_end"] = previous_row.timestamp
 
     pd.DataFrame.from_records(kept_rows, columns=OUTPUT_COLUMNS).to_csv(
         output_path,
@@ -98,9 +104,10 @@ def _read_result_file(path: Path) -> pd.DataFrame:
     if df.empty:
         return df
 
-    df["timestamp"] = pd.to_datetime(df["timestamp"])
+    df["timestamp_start"] = pd.to_datetime(df["timestamp_start"])
+    df["timestamp_end"] = pd.to_datetime(df["timestamp_end"])
     df["callsign"] = df["callsign"].map(_normalize_callsign)
-    return df.sort_values(by=["icao24", "callsign", "timestamp"], kind="mergesort")
+    return df.sort_values(by=["icao24", "callsign", "timestamp_start"], kind="mergesort")
 
 
 def _merge_result_file(
@@ -117,7 +124,7 @@ def _merge_result_file(
     for index, row in enumerate(result_df.itertuples(index=False)):
         key = (row.icao24, _callsign_key(row.callsign))
         previous_timestamp = previous_last_timestamps.get(key)
-        current_timestamp = cast(Any, row.timestamp)
+        current_timestamp = cast(Any, row.timestamp_start)
 
         if previous_timestamp is not None and (current_timestamp - previous_timestamp) <= MAX_GAP:
             continue
@@ -140,10 +147,11 @@ def _sort_and_save_final_csv(merged_output_path: Path, final_output_path: Path) 
         pd.DataFrame(columns=OUTPUT_COLUMNS).to_csv(final_output_path, index=False)
         return 0
 
-    merged_df["timestamp"] = pd.to_datetime(merged_df["timestamp"])
+    merged_df["timestamp_start"] = pd.to_datetime(merged_df["timestamp_start"])
+    merged_df["timestamp_end"] = pd.to_datetime(merged_df["timestamp_end"])
     merged_df["callsign"] = merged_df["callsign"].map(_normalize_callsign)
     merged_df = merged_df.sort_values(
-        by=["icao24", "callsign", "timestamp"],
+        by=["icao24", "callsign", "timestamp_start"],
         kind="mergesort",
         na_position="last",
     )
@@ -186,7 +194,7 @@ def process_flight_callsigns(
             future.result()
             temp_results[index] = temp_output_path
 
-    merged_output_path.write_text("icao24,callsign,timestamp\n", encoding="utf-8")
+    merged_output_path.write_text("icao24,callsign,timestamp_start,timestamp_end\n", encoding="utf-8")
     previous_last_timestamps: dict[tuple[Any, str | None], Any] = {}
     merged_rows = 0
 

@@ -13,6 +13,7 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 
 # Third-party imports
@@ -25,6 +26,9 @@ from joint_embedding_dataset.multimodal_linking.srt_config import config
 
 with open(Path(__file__).parent / "vocabulary_mapping/telephony_to_3ltr.json", "r", encoding="utf-8") as telephony_mapping_file:
     TELEPHONY_TO_3LTR = json.load(telephony_mapping_file)
+
+with open(Path(__file__).parent / "vocabulary_mapping/3ltr_to_telephony.json", "r", encoding="utf-8") as ltr3_mapping_file:
+    LTR3_TO_TELEPHONY: dict[str, str] = json.load(ltr3_mapping_file)
 
 TELEPHONY_REPLACEMENTS = [
     (str(name).upper(), str(code).upper())
@@ -117,6 +121,7 @@ def parse_srt_blocks(
     return parsed
 
 
+@lru_cache(maxsize=4096)
 def _build_callsign_patterns(
     callsign: str,
     min_suffix_chars: int,
@@ -165,6 +170,76 @@ def _build_callsign_patterns(
             patterns[f"ga_suffix_prefix_{partial_len}"] = re.compile(rf"\b{partial_chain}\b", re.IGNORECASE)
 
     return patterns
+
+
+@lru_cache(maxsize=4096)
+def _build_telephony_patterns(callsign: str) -> dict[str, re.Pattern[str]]:
+    """Build regex patterns matching the telephony name for commercial callsigns.
+
+    For AFR1234: looks up AFR -> "AIR FRANCE" and builds:
+    - "telephony_with_suffix": matches "AIR FRANCE 1234"
+    - "telephony_name": matches "AIR FRANCE" alone
+
+    These patterns are meant to run against raw (non-telephony-replaced) transcription text.
+    """
+    callsign_clean = _to_compact_alnum(callsign)
+    if len(callsign_clean) < 4 or not callsign_clean[:3].isalpha():
+        return {}
+
+    prefix = callsign_clean[:3]
+    suffix = callsign_clean[3:]
+
+    telephony_name = LTR3_TO_TELEPHONY.get(prefix.upper())
+    if not telephony_name:
+        return {}
+
+    patterns: dict[str, re.Pattern[str]] = {}
+
+    words = telephony_name.upper().split()
+    word_chain = r"[\s\-]+".join(re.escape(w) for w in words)
+    suffix_chain = r"[\s\-]*".join(re.escape(ch) for ch in suffix)
+
+    patterns["telephony_with_suffix"] = re.compile(rf"\b{word_chain}[\s\-]*{suffix_chain}\b", re.IGNORECASE)
+    patterns["telephony_name"] = re.compile(rf"\b{word_chain}\b", re.IGNORECASE)
+
+    return patterns
+
+
+def _search_telephony_in_units(
+    raw_search_units: list[dict[str, str]],
+    callsign: str,
+) -> dict[str, list[dict[str, str]]]:
+    """Search telephony name patterns against raw (non-replaced) transcription units."""
+    patterns = _build_telephony_patterns(callsign)
+    if not patterns:
+        return {}
+
+    match_results: dict[str, list[dict[str, str]]] = {key: [] for key in patterns}
+    seen = set()
+
+    for unit in raw_search_units:
+        for pattern_name, pattern in patterns.items():
+            for match in pattern.finditer(unit["text"]):
+                detected = _to_compact_alnum(match.group(0))
+                if not detected:
+                    continue
+
+                key = (pattern_name, detected, unit["start"], unit["end"], unit["unit_type"])
+                if key in seen:
+                    continue
+                seen.add(key)
+
+                match_results[pattern_name].append(
+                    {
+                        "detected_callsign": detected,
+                        "phrase_start": unit["start"],
+                        "phrase_end": unit["end"],
+                        "unit_type": unit["unit_type"],
+                        "transcription_text": unit["transcription_text"],
+                    }
+                )
+
+    return {k: v for k, v in match_results.items() if v}
 
 
 def _iter_search_units(blocks: list[SrtBlock], include_pairs: bool) -> list[dict[str, str]]:
@@ -245,8 +320,8 @@ def _search_callsign_in_units(
 def link_flights_to_transcription(
     flights_csv_path: Path,
     transcription_srt_path: Path,
-    search_before_minutes: int = config.SEARCH_WINDOW_BEFORE_MINUTES,
-    search_after_hours: int = config.SEARCH_WINDOW_AFTER_HOURS,
+    search_before_start_minutes: int = config.SEARCH_WINDOW_BEFORE_START_MINUTES,
+    search_after_end_minutes: int = config.SEARCH_WINDOW_AFTER_END_MINUTES,
     include_consecutive_pairs: bool = config.ENABLE_CONSECUTIVE_PAIR_SEARCH,
     min_suffix_chars_for_partial: int = config.MIN_SUFFIX_CHARS_FOR_PARTIAL,
     max_suffix_chars_for_partial: int = config.MAX_SUFFIX_CHARS_FOR_PARTIAL,
@@ -255,10 +330,11 @@ def link_flights_to_transcription(
     """Match ADS-B flight rows with probable SRT callsign mentions.
 
     Args:
-        flights_csv_path: CSV containing at least 'callsign' and 'timestamp' columns.
+        flights_csv_path: CSV containing at least 'callsign', 'timestamp_start', and
+            'timestamp_end' columns.
         transcription_srt_path: SRT file to search.
-        search_before_minutes: Minutes before flight timestamp to include in search.
-        search_after_hours: Hours after flight timestamp to include in search.
+        search_before_start_minutes: Minutes before timestamp_start to include in search.
+        search_after_end_minutes: Minutes after timestamp_end to include in search.
         include_consecutive_pairs: If True, search in concatenated consecutive SRT lines.
         min_suffix_chars_for_partial: Minimum prefix length for partial suffix regex.
         max_suffix_chars_for_partial: Maximum prefix length for partial suffix regex.
@@ -268,7 +344,7 @@ def link_flights_to_transcription(
         List of dictionaries with one entry per flight row.
     """
     flights_df = pd.read_csv(flights_csv_path)
-    flights_df = flights_df.dropna(subset=["callsign", "timestamp"]).copy()
+    flights_df = flights_df.dropna(subset=["callsign", "timestamp_start", "timestamp_end"]).copy()
 
     with open(transcription_srt_path, "r", encoding="utf-8") as raw_transcription_file:
         raw_srt = raw_transcription_file.read()
@@ -287,10 +363,11 @@ def link_flights_to_transcription(
 
     for _, flight in flights_df.iterrows():
         adsb_callsign = _to_compact_alnum(str(flight["callsign"]))
-        flight_start = _parse_iso_datetime(str(flight["timestamp"]))
+        flight_start = _parse_iso_datetime(str(flight["timestamp_start"]))
+        flight_end = _parse_iso_datetime(str(flight["timestamp_end"]))
 
-        window_start = flight_start - timedelta(minutes=search_before_minutes)
-        window_end = flight_start + timedelta(hours=search_after_hours)
+        window_start = flight_start - timedelta(minutes=search_before_start_minutes)
+        window_end = flight_end + timedelta(minutes=search_after_end_minutes)
 
         blocks_in_window = [
             block
@@ -304,6 +381,21 @@ def link_flights_to_transcription(
             if block.end_dt >= window_start and block.start_dt <= window_end
         ]
 
+        if not blocks_in_window:
+            flight_row_matches.append(
+                {
+                    "callsign_adsb": adsb_callsign,
+                    "flight_start": flight_start.isoformat(),
+                    "flight_end": flight_end.isoformat(),
+                    "transcription_search_window": {
+                        "start": window_start.isoformat(),
+                        "end": window_end.isoformat(),
+                    },
+                    "regex_matches": {},
+                }
+            )
+            continue
+
         search_units = _iter_search_units(blocks_in_window, include_pairs=include_consecutive_pairs)
         raw_search_units = _iter_search_units(raw_blocks_in_window, include_pairs=include_consecutive_pairs)
         regex_matches = _search_callsign_in_units(
@@ -312,6 +404,11 @@ def link_flights_to_transcription(
             min_suffix_chars=min_suffix_chars_for_partial,
             max_suffix_chars=max_suffix_chars_for_partial,
         )
+        telephony_matches = _search_telephony_in_units(
+            raw_search_units=raw_search_units,
+            callsign=adsb_callsign,
+        )
+        regex_matches.update(telephony_matches)
 
         raw_units_by_key = {
             (unit["start"], unit["end"], unit["unit_type"]): unit["transcription_text"]
@@ -330,6 +427,7 @@ def link_flights_to_transcription(
             {
                 "callsign_adsb": adsb_callsign,
                 "flight_start": flight_start.isoformat(),
+                "flight_end": flight_end.isoformat(),
                 "transcription_search_window": {
                     "start": window_start.isoformat(),
                     "end": window_end.isoformat(),
@@ -348,11 +446,112 @@ def save_results(linking_records: list[dict], output_path: Path) -> None:
         json.dump(linking_records, results_output_file, indent=2, ensure_ascii=False)
 
 
+def _pattern_priority(pattern_name: str) -> int:
+    """Return a priority score for a pattern name (higher = more specific).
+
+    Priority order (descending):
+      full_callsign > telephony_with_suffix > suffix_only_full / ga_suffix_only
+      > telephony_name > suffix_prefix_N / ga_suffix_prefix_N (larger N wins)
+      > company_prefix_only
+    """
+    if pattern_name == "full_callsign":
+        return 1000
+    if pattern_name == "telephony_with_suffix":
+        return 950
+    if pattern_name in ("suffix_only_full", "ga_suffix_only"):
+        return 900
+    if pattern_name == "telephony_name":
+        return 50
+    if pattern_name == "company_prefix_only":
+        return 0
+    # suffix_prefix_N  or  ga_suffix_prefix_N  → priority = N
+    for prefix in ("suffix_prefix_", "ga_suffix_prefix_"):
+        if pattern_name.startswith(prefix):
+            try:
+                return int(pattern_name[len(prefix):])
+            except ValueError:
+                pass
+    return -1
+
+
+def _deduplicate_matches(regex_matches: dict[str, list[dict]]) -> dict[str, list[dict]]:
+    """Remove phrases already claimed by a higher-priority pattern.
+
+    A phrase is identified by (phrase_start, phrase_end, unit_type). When the same
+    phrase appears under multiple pattern types, it is kept only under the most
+    specific one (highest _pattern_priority score).
+    """
+    # Sort pattern names from most to least specific.
+    sorted_patterns = sorted(regex_matches.keys(), key=_pattern_priority, reverse=True)
+
+    claimed: set[tuple[str, str, str]] = set()
+    deduplicated: dict[str, list[dict]] = {}
+
+    for pattern_name in sorted_patterns:
+        filtered = []
+        for match in regex_matches[pattern_name]:
+            phrase_key = (match["phrase_start"], match["phrase_end"], match["unit_type"])
+            if phrase_key not in claimed:
+                claimed.add(phrase_key)
+                filtered.append(match)
+        if filtered:
+            deduplicated[pattern_name] = filtered
+
+    return deduplicated
+
+
+def postprocess_results(
+    linking_records: list[dict],
+    require_nonempty_matches: bool = True,
+    allowed_match_types: dict[str, bool] | None = None,
+    deduplicate_subsumed: bool = True,
+) -> list[dict]:
+    """Filter and deduplicate linking records.
+
+    Args:
+        linking_records: Raw linking records from link_flights_to_transcription.
+        require_nonempty_matches: If True, remove entries that have no regex matches at all.
+        allowed_match_types: Optional dict mapping pattern names to booleans (e.g.
+            {"full_callsign": True, "suffix_only_full": True, "suffix_prefix_2": False}).
+            When provided, a record is kept only if it contains at least one match whose
+            pattern name maps to True. Keys not present in the dict are treated as False.
+        deduplicate_subsumed: If True, for each flight record remove phrases that were
+            already found by a more specific pattern (same phrase_start/phrase_end/unit_type).
+            A partial suffix match that covers the same phrase as a full callsign match is
+            redundant and will be dropped.
+
+    Returns:
+        Filtered list of linking records.
+    """
+    records = linking_records
+
+    if deduplicate_subsumed:
+        deduped_records = []
+        for item in records:
+            if not item.get("regex_matches"):
+                deduped_records.append(item)
+                continue
+            deduped_matches = _deduplicate_matches(item["regex_matches"])
+            deduped_records.append({**item, "regex_matches": deduped_matches})
+        records = deduped_records
+
+    if require_nonempty_matches:
+        records = [item for item in records if item.get("regex_matches")]
+
+    if allowed_match_types is not None:
+        enabled_types = {k for k, v in allowed_match_types.items() if v}
+        records = [
+            item for item in records
+            if any(match_type in enabled_types for match_type in item.get("regex_matches", {}))
+        ]
+
+    return records
+
+
 def save_postprocessed_results(linking_records: list[dict], output_path: Path) -> None:
-    """Save a filtered JSON file without entries that have no regex matches."""
-    filtered_records = [item for item in linking_records if item.get("regex_matches")]
+    """Save already-postprocessed linking records to a JSON file."""
     with open(output_path, "w", encoding="utf-8") as postprocessed_output_file:
-        json.dump(filtered_records, postprocessed_output_file, indent=2, ensure_ascii=False)
+        json.dump(linking_records, postprocessed_output_file, indent=2, ensure_ascii=False)
 
 
 if __name__ == "__main__":
@@ -364,4 +563,22 @@ if __name__ == "__main__":
     postprocessed_output = config.DEFAULT_LINKING_RESULTS_FILE.with_name(
         f"{config.DEFAULT_LINKING_RESULTS_FILE.stem}_postprocessed.json"
     )
-    save_postprocessed_results(flight_matches, postprocessed_output)
+    allowed_types = {
+        # --- 3LTR-based patterns (search on telephony-replaced text) ---
+        "full_callsign": True,            # e.g. AFR1234
+        "suffix_only_full": True,         # e.g. 1234 (commercial suffix without prefix)
+        "suffix_prefix_3": False,         # e.g. 123  (first 3 chars of suffix)
+        "suffix_prefix_4": False,         # e.g. 1234 (first 4 chars of suffix)
+        "suffix_prefix_5": False,         # e.g. 12345 (first 5 chars of suffix)
+        "ga_suffix_only": True,           # e.g. 8245A (GA without leading N)
+        "ga_suffix_prefix_3": False,      # e.g. 824   (first 3 chars of GA suffix)
+        "ga_suffix_prefix_4": False,      # e.g. 8245  (first 4 chars of GA suffix)
+        "ga_suffix_prefix_5": False,      # e.g. 8245A (first 5 chars of GA suffix)
+        "company_prefix_only": False,     # e.g. AFR   (very noisy, prefix alone)
+        # --- Telephony-based patterns (search on raw text) ---
+        "telephony_with_suffix": True,    # e.g. AIR FRANCE 1234
+        "telephony_name": False,          # e.g. AIR FRANCE alone (noisy, no suffix)
+    }
+    postprocessed_matches = postprocess_results(flight_matches, require_nonempty_matches=True, allowed_match_types=allowed_types, deduplicate_subsumed=True)
+    save_postprocessed_results(postprocessed_matches, postprocessed_output)
+

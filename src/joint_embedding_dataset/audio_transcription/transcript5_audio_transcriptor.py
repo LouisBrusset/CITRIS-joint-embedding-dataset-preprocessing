@@ -179,8 +179,8 @@ class WhisperTranscriber:
             best_of=5,
             temperature=[0.0, 0.2, 0.4, 0.6],                                   # Multi-temperature fallback for difficult audio
             no_speech_threshold=float(self.vad_params.get("threshold", 0.3)),
-            compression_ratio_threshold=3.0,                                    # Allow more repetitions (typical in ATC)
-            log_prob_threshold=-1.0,                                            # Accept less confident predictions  
+            compression_ratio_threshold=2.4,                                    # Whisper default; triggers retry sooner → fewer runaway repetitions
+            log_prob_threshold=-0.7,                                            # Whisper default; rejects low-confidence segments earlier
             word_timestamps=True,
             vad_filter=apply_vad,
             vad_parameters=self.vad_params if apply_vad else None,

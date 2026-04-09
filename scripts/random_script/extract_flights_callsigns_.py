@@ -38,42 +38,36 @@ def find_flight_callsigns(paths):
     max_gap = pd.Timedelta(hours=1)
     output_csv_path = Path(__file__).parent / "data/flight_callsigns_2.csv"
 
-    # Initialize output CSV with header.
-    pd.DataFrame(columns=['icao24', 'callsign', 'timestamp']).to_csv(output_csv_path, index=False)
-    written_count = 0
-
     if len(merged_df) == 0:
-        return written_count
+        pd.DataFrame(columns=['icao24', 'callsign', 'timestamp_start', 'timestamp_end']).to_csv(output_csv_path, index=False)
+        return 0
 
-    # Keep the first sorted row as first detected flight.
-    first_row = merged_df.iloc[0]
-    pd.DataFrame([
-        {
-            'icao24': first_row['icao24'],
-            'callsign': first_row['callsign_norm'],
-            'timestamp': first_row['timestamp'],
-        }
-    ]).to_csv(output_csv_path, mode='a', header=False, index=False)
-    written_count += 1
+    kept_rows = []
 
-    for i in range(1, len(merged_df)):
+    for i in range(len(merged_df)):
         print(f"Processing row {i}/{len(merged_df)}", end='\r')
-        # if the icao24 or callsign changes, or if the timestamp difference is greater than 1 hour, then we consider it a new flight
-        if (
-            (merged_df.iloc[i]['icao24'] != merged_df.iloc[i - 1]['icao24'])
+        is_new_flight = (
+            i == 0
+            or (merged_df.iloc[i]['icao24'] != merged_df.iloc[i - 1]['icao24'])
             or _callsign_changed(merged_df.iloc[i]['callsign_norm'], merged_df.iloc[i - 1]['callsign_norm'])
             or ((merged_df.iloc[i]['timestamp'] - merged_df.iloc[i - 1]['timestamp']) > max_gap)
-        ):
-            pd.DataFrame(
-                [{
-                    'icao24': merged_df.iloc[i]['icao24'],
-                    'callsign': merged_df.iloc[i]['callsign_norm'],
-                    'timestamp': merged_df.iloc[i]['timestamp'],
-                }]
-            ).to_csv(output_csv_path, mode='a', header=False, index=False)
-            written_count += 1
+        )
+        if is_new_flight:
+            if kept_rows:
+                kept_rows[-1]['timestamp_end'] = merged_df.iloc[i - 1]['timestamp']
+            kept_rows.append({
+                'icao24': merged_df.iloc[i]['icao24'],
+                'callsign': merged_df.iloc[i]['callsign_norm'],
+                'timestamp_start': merged_df.iloc[i]['timestamp'],
+                'timestamp_end': pd.NaT,
+            })
 
-    return written_count
+    # Last flight ends at the last row of the dataframe
+    if kept_rows:
+        kept_rows[-1]['timestamp_end'] = merged_df.iloc[-1]['timestamp']
+
+    pd.DataFrame(kept_rows).to_csv(output_csv_path, index=False)
+    return len(kept_rows)
 
 
 

@@ -41,7 +41,7 @@ class Config:
     # Paths
     BASE_DIR = Path(__file__).parent
     #INPUT_DIR = BASE_DIR.parent.parent.parent / "data" / "raw_audio"
-    INPUT_DIR = Path("D:/dataset_joint_voice_trajectory_test/voice_koak_app3_22_2026")
+    INPUT_DIR = Path("D:/dataset_joint_voice_trajectory_v1/koak_norcal_app")
     OUTPUT_DIR = BASE_DIR.parent.parent.parent / "results" / "transcriptions"
     TEMP_DIR = OUTPUT_DIR / "temp"
     MODELS_DIR = BASE_DIR.parent.parent.parent / "models"

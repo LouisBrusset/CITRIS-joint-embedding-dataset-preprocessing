@@ -20,17 +20,17 @@ class Config:
     SAVE_INTERMEDIATE = True
 
     # Input files used by flight-to-transcription linking
-    DEFAULT_TRANSCRIPTION_FILE = INPUT_DIR / "transcript_20260206_054142__20260207_204454.srt"
+    DEFAULT_TRANSCRIPTION_FILE = INPUT_DIR / "A_transcript_20260206_054142__20260207_204454.srt"
     DEFAULT_FLIGHTS_FILE = OTHER_DATA_DIR / "flight_callsigns.csv"
 
-    # Search window around each ADS-B event
-    SEARCH_WINDOW_BEFORE_MINUTES = 10
-    SEARCH_WINDOW_AFTER_HOURS = 2
+    # Search window around each ADS-B flight (applied symmetrically before start and after end)
+    SEARCH_WINDOW_BEFORE_START_MINUTES = 2
+    SEARCH_WINDOW_AFTER_END_MINUTES = 2
 
     # Matching behavior
     ENABLE_CONSECUTIVE_PAIR_SEARCH = True
-    MIN_SUFFIX_CHARS_FOR_PARTIAL = 2
-    MAX_SUFFIX_CHARS_FOR_PARTIAL = 4
+    MIN_SUFFIX_CHARS_FOR_PARTIAL = 3
+    MAX_SUFFIX_CHARS_FOR_PARTIAL = 5
 
     # Output files
     DEFAULT_LINKING_RESULTS_FILE = LINKING_OUTPUT_DIR / "flight_to_transcription_matches.json"
