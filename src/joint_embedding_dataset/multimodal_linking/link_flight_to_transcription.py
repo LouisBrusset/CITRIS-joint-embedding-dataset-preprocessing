@@ -345,6 +345,8 @@ def link_flights_to_transcription(
     """
     flights_df = pd.read_csv(flights_csv_path)
     flights_df = flights_df.dropna(subset=["callsign", "timestamp_start", "timestamp_end"]).copy()
+    if "icao24" not in flights_df.columns:
+        flights_df["icao24"] = None
 
     with open(transcription_srt_path, "r", encoding="utf-8") as raw_transcription_file:
         raw_srt = raw_transcription_file.read()
@@ -363,6 +365,7 @@ def link_flights_to_transcription(
 
     for _, flight in flights_df.iterrows():
         adsb_callsign = _to_compact_alnum(str(flight["callsign"]))
+        icao24 = str(flight["icao24"]) if flight["icao24"] is not None else None
         flight_start = _parse_iso_datetime(str(flight["timestamp_start"]))
         flight_end = _parse_iso_datetime(str(flight["timestamp_end"]))
 
@@ -384,6 +387,7 @@ def link_flights_to_transcription(
         if not blocks_in_window:
             flight_row_matches.append(
                 {
+                    "icao24": icao24,
                     "callsign_adsb": adsb_callsign,
                     "flight_start": flight_start.isoformat(),
                     "flight_end": flight_end.isoformat(),
@@ -425,6 +429,7 @@ def link_flights_to_transcription(
 
         flight_row_matches.append(
             {
+                "icao24": icao24,
                 "callsign_adsb": adsb_callsign,
                 "flight_start": flight_start.isoformat(),
                 "flight_end": flight_end.isoformat(),

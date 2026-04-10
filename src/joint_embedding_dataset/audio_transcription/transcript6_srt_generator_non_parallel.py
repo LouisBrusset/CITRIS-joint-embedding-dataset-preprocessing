@@ -191,7 +191,7 @@ def srt_creation_wrapper(verbose: bool = True) -> None:
 
     # start_time = datetime(2026, 2, 6, 5, 41, 42, tzinfo=timezone.utc).timestamp()
     start_time = datetime(2026, 2, 7, 4, 15, 10, tzinfo=timezone.utc).timestamp()
-    end_time = datetime(2026, 2, 7, 20, 44, 54, tzinfo=timezone.utc).timestamp()
+    end_time = datetime(2026, 5, 7, 20, 44, 54, tzinfo=timezone.utc).timestamp()
     create_srt_from_directory(
         input_directory=config.INPUT_DIR, 
         start_time=start_time, 

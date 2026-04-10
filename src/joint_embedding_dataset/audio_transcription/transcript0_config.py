@@ -41,6 +41,7 @@ class Config:
     # Paths
     BASE_DIR = Path(__file__).parent
     #INPUT_DIR = BASE_DIR.parent.parent.parent / "data" / "raw_audio"
+    #INPUT_DIR = Path("C:/Users/louis/projet-info/CITRIS-llm-for-atc-dataset/results/parallel_recording_haf_jordan/khaf2")
     INPUT_DIR = Path("D:/dataset_joint_voice_trajectory_v1/koak_norcal_app")
     OUTPUT_DIR = BASE_DIR.parent.parent.parent / "results" / "transcriptions"
     TEMP_DIR = OUTPUT_DIR / "temp"
