@@ -20,7 +20,7 @@ class Config:
     SAVE_INTERMEDIATE = True
 
     # Input files used by flight-to-transcription linking
-    DEFAULT_TRANSCRIPTION_FILE = INPUT_DIR / "A_transcript_20260206_054142__20260207_204454.srt"
+    DEFAULT_TRANSCRIPTION_FILE = INPUT_DIR / "transcript_koak_norcal_app.srt"
     DEFAULT_FLIGHTS_FILE = OTHER_DATA_DIR / "flight_callsigns.csv"
 
     # Search window around each ADS-B flight (applied symmetrically before start and after end)

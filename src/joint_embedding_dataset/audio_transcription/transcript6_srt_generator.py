@@ -3,9 +3,10 @@ import json
 import multiprocessing as mp
 import concurrent.futures
 import os
+import threading
 from queue import Queue as _ThreadQueue
 from datetime import datetime, timedelta, timezone
-from typing import List, Dict, Optional, Tuple, Union
+from typing import Callable, List, Dict, Optional, Tuple, Union
 from pathlib import Path
 
 # Third-party imports
@@ -333,6 +334,8 @@ def transcribe_directory_parallel(
         verbose: bool = True,
         num_workers: Optional[int] = None,
         min_free_vram_gb: float = 4.0,
+        resume: bool = True,
+        on_file_done: Optional[Callable[[List[str]], None]] = None,
 ) -> List[str]:
     """
     Transcribe a list of audio files with checkpoint/resume and parallelism.
@@ -347,12 +350,24 @@ def transcribe_directory_parallel(
     - Multi-GPU → ProcessPoolExecutor: one process per GPU with its own
       CUDA_VISIBLE_DEVICES.
 
-    Files already transcribed (JSON found in temp_dir) are skipped automatically.
+    If resume=True (default), files already transcribed (JSON in temp_dir) are
+    skipped automatically. If resume=False, existing JSON files are deleted first
+    so the whole directory is re-transcribed from scratch.
     JSON files are written atomically (.tmp → rename) so crashes are safe to resume.
+
+    on_file_done: optional callback called after each file completes, receiving
+    the list of all completed JSON paths so far (thread-safe). Used for progressive
+    SRT updates.
 
     Returns the list of JSON temp file paths (in input order, including skipped).
     """
     temp_dir.mkdir(parents=True, exist_ok=True)
+
+    if not resume:
+        for p in path_list:
+            temp_file = temp_dir / f"{p.stem}_transcription.json"
+            if temp_file.exists():
+                temp_file.unlink()
 
     n_gpus = _count_available_gpus()
     force_cpu = n_gpus == 0
@@ -360,11 +375,26 @@ def transcribe_directory_parallel(
     done_stems = {f.stem.replace("_transcription", "") for f in temp_dir.glob("*_transcription.json")}
     pending = [p for p in path_list if p.stem not in done_stems]
 
+    # Start with already-cached files so the first callback includes them
+    completed_paths: List[str] = [
+        str(temp_dir / f"{p.stem}_transcription.json")
+        for p in path_list if p.stem in done_stems
+    ]
+    _lock = threading.Lock()
+
+    def _on_done(json_path: str) -> None:
+        with _lock:
+            completed_paths.append(json_path)
+            if on_file_done:
+                on_file_done(list(completed_paths))
+
     if verbose:
         print(f"[INFO] {len(path_list) - len(pending)}/{len(path_list)} already cached, "
               f"{len(pending)} to transcribe.")
 
     if not pending:
+        if on_file_done:
+            on_file_done(list(completed_paths))
         return [str(temp_dir / f"{p.stem}_transcription.json") for p in path_list]
 
     tasks = [{"path": str(p), "temp_dir": str(temp_dir), "verbose": verbose} for p in pending]
@@ -379,7 +409,7 @@ def transcribe_directory_parallel(
             _worker_model = WhisperTranscriber(model_size=model_size, force_cpu=True)
         for i, task in enumerate(tasks, 1):
             try:
-                _transcribe_one_file(task)
+                _on_done(_transcribe_one_file(task))
             except Exception:
                 pass
             if verbose:
@@ -396,7 +426,7 @@ def transcribe_directory_parallel(
                 _worker_model = WhisperTranscriber(model_size=model_size, force_cpu=False)
             for i, task in enumerate(tasks, 1):
                 try:
-                    _transcribe_one_file(task)
+                    _on_done(_transcribe_one_file(task))
                 except Exception:
                     pass
                 if verbose:
@@ -420,7 +450,7 @@ def transcribe_directory_parallel(
                 _worker_model = model_pool.get()
                 for i, task in enumerate(tasks, 1):
                     try:
-                        _transcribe_one_file(task)
+                        _on_done(_transcribe_one_file(task))
                     except Exception:
                         pass
                     if verbose:
@@ -437,7 +467,7 @@ def transcribe_directory_parallel(
                     for future in concurrent.futures.as_completed(futures_map):
                         completed += 1
                         try:
-                            future.result()
+                            _on_done(future.result())
                         except Exception:
                             pass
                         if verbose:
@@ -462,7 +492,7 @@ def transcribe_directory_parallel(
             for future in concurrent.futures.as_completed(futures_map2):
                 completed += 1
                 try:
-                    future.result()
+                    _on_done(future.result())
                 except Exception as exc:
                     task = futures_map2[future]
                     print(f"[ERROR] {Path(task['path']).name}: {exc}")
@@ -534,7 +564,9 @@ def create_srt_from_directory(
         temp_dir: Optional[Path] = None,
         verbose: bool = True,
         num_workers: Optional[int] = None,
-        min_free_vram_gb: float = 4.0,
+        min_free_vram_gb: float = 5.0,
+        resume: bool = True,
+        progressive_srt: bool = False,
 ) -> None:
     """
     Transcribe all audio files in [start_time, end_time] and produce one SRT.
@@ -542,6 +574,9 @@ def create_srt_from_directory(
     Files are transcribed in parallel and cached as JSON so the pipeline is
     safely resumable after a crash. The final SRT is sorted chronologically
     with consecutive segment indices.
+
+    After each file completes the SRT is updated progressively so an
+    interrupted run always leaves a valid (partial) SRT on disk.
 
     Args:
         input_directory:  Directory containing the .mp3 files.
@@ -556,6 +591,9 @@ def create_srt_from_directory(
                           single GPU, or 1 per GPU on multi-GPU.
         min_free_vram_gb: Minimum VRAM headroom (GB) to keep free when
                           auto-loading additional model instances (default 4.0).
+        resume:           If True (default), already-transcribed files are
+                          skipped. If False, the temp cache is cleared and
+                          everything is re-transcribed from scratch.
     """
     if temp_dir is None:
         temp_dir = config.TEMP_DIR / "srt_transcriptions"
@@ -564,6 +602,11 @@ def create_srt_from_directory(
     path_list: List[Path] = raw if isinstance(raw, list) else []
     print(f"[INFO] {len(path_list)} audio files selected for transcription.")
 
+    def on_file_done(completed_paths: List[str]) -> None:
+        merge_temp_jsons_to_srt(completed_paths, output_path, verbose=False)
+        if verbose:
+            print(f"[SAVE] SRT updated — {len(completed_paths)}/{len(path_list)} file(s).")
+
     temp_json_paths = transcribe_directory_parallel(
         path_list=path_list,
         temp_dir=temp_dir,
@@ -571,24 +614,37 @@ def create_srt_from_directory(
         verbose=verbose,
         num_workers=num_workers,
         min_free_vram_gb=min_free_vram_gb,
+        resume=resume,
+        on_file_done=on_file_done if progressive_srt else None,
     )
 
     merge_temp_jsons_to_srt(temp_json_paths, output_path, verbose=verbose)
 
+    # Clean up temp JSON files only on successful completion
+    cleaned = 0
+    for p in temp_json_paths:
+        try:
+            Path(p).unlink(missing_ok=True)
+            cleaned += 1
+        except Exception:
+            pass
+    if verbose and cleaned:
+        print(f"[INFO] Temp cache cleared — {cleaned} file(s) removed.")
+
 
 def srt_creation_wrapper(verbose: bool = True) -> None:
-    start_time = datetime(2026, 2, 6, 0, 0, 0, tzinfo=timezone.utc).timestamp()
-    end_time = datetime(2026, 2, 7, 0, 0, 0, tzinfo=timezone.utc).timestamp()
+    start_time = datetime(2026, 2, 1, 0, 0, 0, tzinfo=timezone.utc).timestamp()
+    end_time = datetime(2026, 4, 15, 0, 0, 0, tzinfo=timezone.utc).timestamp()
     create_srt_from_directory(
         input_directory=config.INPUT_DIR,
         start_time=start_time,
         end_time=end_time,
-        output_path=config.OUTPUT_DIR / "transcript_1.srt",
+        output_path=config.OUTPUT_DIR / f"transcript_{config.TOWER_NAME}.srt",
         verbose=verbose,
+        resume=config.RESUME,
     )
 
 
 if __name__ == "__main__":
-    # Required on Windows to avoid recursive subprocess spawning
-    mp.freeze_support()
+    mp.freeze_support()     # Required on Windows to avoid recursive subprocess spawning
     srt_creation_wrapper(verbose=True)

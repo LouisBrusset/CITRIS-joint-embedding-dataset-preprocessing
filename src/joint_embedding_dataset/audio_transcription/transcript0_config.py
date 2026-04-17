@@ -38,12 +38,15 @@ def get_available_device(force_device=None):
 
 
 class Config:
+    TOWER_NAME = "koak_del_gnd_twr"
+
     # Paths
     BASE_DIR = Path(__file__).parent
     #INPUT_DIR = BASE_DIR.parent.parent.parent / "data" / "raw_audio"
     #INPUT_DIR = Path("C:/Users/louis/projet-info/CITRIS-llm-for-atc-dataset/results/parallel_recording_haf_jordan/khaf2")
-    INPUT_DIR = Path("D:/dataset_joint_voice_trajectory_v1/koak_norcal_app")
-    OUTPUT_DIR = BASE_DIR.parent.parent.parent / "results" / "transcriptions"
+    INPUT_DIR = Path(f"D:/dataset_joint_voice_trajectory_v1/{TOWER_NAME}/")
+    #OUTPUT_DIR = BASE_DIR.parent.parent.parent / "results" / "transcriptions"
+    OUTPUT_DIR = Path(f"D:/dataset_joint_voice_trajectory_v1/transcriptions/")
     TEMP_DIR = OUTPUT_DIR / "temp"
     MODELS_DIR = BASE_DIR.parent.parent.parent / "models"
     HF_MODELS_DIR = MODELS_DIR / "huggingface"
@@ -68,7 +71,7 @@ class Config:
         HF_TOKEN = json.load(token_file)["token"]
 
     # Pipeline parameters
-    SAVE_INTERMEDIATE = True
+    SAVE_INTERMEDIATE = False
     DENOISE = True
     DENOISE_METHOD = "spectral"  # Options: "spectral", "demucs" or "none"
 
@@ -90,6 +93,11 @@ class Config:
     # Others
     TARGET_SAMPLE_RATE = 16000
     DEVICE = get_available_device()
+
+    # Checkpoint / resume
+    # If True, files already transcribed (JSON in TEMP_DIR) are skipped on restart.
+    # Set to False to force a full re-transcription from scratch.
+    RESUME = True
 
 
 config = Config()
