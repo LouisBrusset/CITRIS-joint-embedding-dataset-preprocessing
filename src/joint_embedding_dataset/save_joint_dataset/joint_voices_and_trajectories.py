@@ -3,31 +3,36 @@
 For each regex match in flight_to_transcription_matches_postprocessed.json:
   - Extract the matching audio clip from the corresponding MP3 recording
   - Extract the ADS-B trajectory window centred on the phrase start timestamp
-  - Save audio, trajectory, and metadata to a per-sample directory
+  - Save all samples into sharded HDF5 files
 
 Output structure:
   OUTPUT_DIR/
-    sample_000000/
-      audio.mp3          # phrase audio clip with ID3 timestamp tags
-      trajectory.npz     # ADS-B arrays keyed by column name
-      metadata.json      # contextual information
+    shard_0000.h5        # up to SHARD_SIZE samples
+      /waveforms         # vlen int16, shape (N,)       — audio at AUDIO_SAMPLE_RATE Hz mono
+      /trajectories      # float32, shape (N, 14, 7)    — NaN-padded, gzip compressed
+      /sample_indices    # int32,   shape (N,)          — -1 means not yet written
+      /metadata_json     # vlen str, shape (N,)         — JSON string per sample
+    shard_0001.h5
+    ...
 """
 
 # Standard library imports
 import json
 import logging
+import math
+import os
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 # Third-party imports
+import h5py
 import numpy as np
 import pandas as pd
-from mutagen.id3 import ID3
-from mutagen.id3._frames import TXXX  # type: ignore[import]
-from mutagen.id3._util import ID3NoHeaderError  # type: ignore[import]
+import tqdm
 from pydub import AudioSegment
 
 # Local imports
@@ -36,7 +41,7 @@ from joint_embedding_dataset.save_joint_dataset.joint_config import config
 # ─── Logging ──────────────────────────────────────────────────────────────────
 
 logging.basicConfig(
-    level=logging.INFO,
+    level=os.environ.get("LOG_LEVEL", "WARNING").upper(),
     format="%(asctime)s [%(levelname)s] %(message)s",
     datefmt="%H:%M:%S",
 )
@@ -45,37 +50,61 @@ log = logging.getLogger(__name__)
 # ─── Constants ────────────────────────────────────────────────────────────────
 
 # Trajectory window around phrase start: 9 before + 1 current + 4 after = 14.
-N_TRAJ_BEFORE: int = 9    # ADS-B points strictly before phrase start
-N_TRAJ_AFTER: int = 4     # ADS-B points strictly after phrase start
+N_TRAJ_BEFORE: int = 9
+N_TRAJ_AFTER: int = 4
 N_TRAJ_TOTAL: int = N_TRAJ_BEFORE + 1 + N_TRAJ_AFTER  # 14
 
 # How far back/forward (seconds) to search in CSV for trajectory points.
-# ADS-B gaps can be 5–15 s; 19 points could span up to ~5 min.
-TRAJ_SEARCH_BEFORE_S: int = 15 * 60   # 15 min
-TRAJ_SEARCH_AFTER_S: int = 3 * 60     # 3 min
+TRAJ_SEARCH_BEFORE_S: int = 15 * 60
+TRAJ_SEARCH_AFTER_S: int = 3 * 60
 
-# Columns to keep in the output trajectory (in output order).
+# All columns loaded from CSV (on_ground used for altitude zeroing, then dropped).
 TRAJ_COLUMNS_OUT: list[str] = [
-    "icao24",
-    "callsign",
-    "time_position",
-    "longitude",
-    "latitude",
-    "geo_altitude",
-    "velocity",
-    "true_track",
-    "vertical_rate",
-    "timestamp",
+    "icao24", "callsign", "time_position", "longitude", "latitude",
+    "geo_altitude", "velocity", "true_track", "vertical_rate", "timestamp",
 ]
-
-# Superset loaded from CSV (includes on_ground for the altitude zeroing rule).
 TRAJ_COLUMNS_LOAD: list[str] = TRAJ_COLUMNS_OUT + ["on_ground"]
 
-# Estimated max recording duration (seconds); used to bound the audio search.
-AUDIO_MAX_DURATION_S: int = 16 * 60  # 16 min
+# Numeric trajectory columns stored in HDF5 (string cols go in metadata_json).
+TRAJ_NUMERIC_COLS: list[str] = [
+    "time_position", "longitude", "latitude", "geo_altitude",
+    "velocity", "true_track", "vertical_rate",
+]
+N_TRAJ_NUMERIC: int = len(TRAJ_NUMERIC_COLS)  # 7
+
+# Audio output format.
+AUDIO_MAX_DURATION_S: int = 16 * 60
+AUDIO_SAMPLE_RATE: int = 16_000           # Hz, mono
+AUDIO_END_PADDING_MS: int = 750           # avoid cutting last word
+
+# HDF5 sharding: up to SHARD_SIZE samples per file.
+SHARD_SIZE: int = 10_000
 
 # Parallel workers for sample processing.
-MAX_WORKERS: int = 4
+MAX_WORKERS: int = (os.cpu_count() or 4) * 4
+
+# ─── Shared audio cache ───────────────────────────────────────────────────────
+# LRU cache capped at AUDIO_CACHE_MAX_FILES decoded files (~30 MB each).
+
+AUDIO_CACHE_MAX_FILES: int = 8
+
+_audio_cache: dict[Path, AudioSegment] = {}
+_audio_cache_lock = threading.Lock()
+
+
+def _load_audio_cached(path: Path) -> AudioSegment:
+    """Decode and resample an MP3 once; evict LRU entry when cache is full."""
+    with _audio_cache_lock:
+        if path in _audio_cache:
+            _audio_cache[path] = _audio_cache.pop(path)
+            return _audio_cache[path]
+        log.info(f"Loading audio into cache: {path.name}")
+        audio = AudioSegment.from_mp3(path)
+        _audio_cache[path] = audio.set_frame_rate(AUDIO_SAMPLE_RATE).set_channels(1)
+        if len(_audio_cache) > AUDIO_CACHE_MAX_FILES:
+            del _audio_cache[next(iter(_audio_cache))]
+        return _audio_cache[path]
+
 
 # ─── Shared CSV cache ─────────────────────────────────────────────────────────
 
@@ -102,16 +131,11 @@ def _load_csv_cached(path: Path) -> pd.DataFrame:
 
 
 def build_csv_time_index(trajectory_dir: Path) -> dict[Path, tuple[int, int]]:
-    """Return {csv_path: (min_time_position, max_time_position)} for each CSV.
-
-    Reads only the time_position column to keep memory usage low.
-    """
+    """Return {csv_path: (min_time_position, max_time_position)} for each CSV."""
     index: dict[Path, tuple[int, int]] = {}
     for csv_path in sorted(trajectory_dir.glob("flight_log-*.csv")):
         tp = pd.read_csv(csv_path, usecols=["time_position"])["time_position"]
-        lo, hi = int(tp.min()), int(tp.max())
-        index[csv_path] = (lo, hi)
-        log.info(f"  {csv_path.name}: time_position [{lo}, {hi}]")
+        index[csv_path] = (int(tp.min()), int(tp.max()))
     return index
 
 
@@ -120,20 +144,13 @@ def _csv_files_for_window(
     ts_end: int,
     index: dict[Path, tuple[int, int]],
 ) -> list[Path]:
-    """Return paths of CSV files whose time range overlaps [ts_start, ts_end]."""
-    return [
-        path
-        for path, (lo, hi) in index.items()
-        if lo <= ts_end and hi >= ts_start
-    ]
+    return [p for p, (lo, hi) in index.items() if lo <= ts_end and hi >= ts_start]
 
 
 # ─── 2. Audio file index ──────────────────────────────────────────────────────
 
 
 class AudioFileInfo:
-    """Lightweight holder for an MP3 file and its recording start time (UTC)."""
-
     __slots__ = ("path", "recording_start")
 
     def __init__(self, path: Path, recording_start: datetime) -> None:
@@ -142,14 +159,10 @@ class AudioFileInfo:
 
 
 def build_audio_file_index(voice_dir: Path) -> list[AudioFileInfo]:
-    """Parse audio filenames and return a list sorted by recording_start.
-
-    Expected filename format: ``<prefix>_YYYYMMDD_HHMMSS.mp3``
-    (e.g. ``koak_app_20260206_054203.mp3``).
-    """
+    """Parse MP3 filenames (<prefix>_YYYYMMDD_HHMMSS.mp3), return sorted list."""
     result: list[AudioFileInfo] = []
     for mp3_path in voice_dir.glob("*.mp3"):
-        parts = mp3_path.stem.rsplit("_", 2)  # ["koak_app", "20260206", "054203"]
+        parts = mp3_path.stem.rsplit("_", 2)
         if len(parts) < 3:
             log.warning(f"Cannot parse datetime from filename: {mp3_path.name}")
             continue
@@ -165,9 +178,7 @@ def find_audio_file(
     phrase_start: datetime,
     audio_index: list[AudioFileInfo],
 ) -> Optional[AudioFileInfo]:
-    """Return the AudioFileInfo whose recording window contains phrase_start."""
     phrase_ts = phrase_start.timestamp()
-    # Walk in reverse: the latest recording that still started before phrase_start
     for info in reversed(audio_index):
         rec_ts = info.recording_start.timestamp()
         if rec_ts <= phrase_ts <= rec_ts + AUDIO_MAX_DURATION_S:
@@ -178,41 +189,19 @@ def find_audio_file(
 # ─── 3. Audio cutting ─────────────────────────────────────────────────────────
 
 
-def cut_and_save_audio(
+def cut_audio_to_array(
     audio_info: AudioFileInfo,
     phrase_start: datetime,
     phrase_end: datetime,
-    output_path: Path,
-) -> None:
-    """Cut the audio clip and write it with ID3 timestamp tags.
-
-    Uses pydub for the cut and mutagen for the custom ID3 frames.
-    """
-    AUDIO_END_PADDING_MS: int = 250  # 0.25 s padding to avoid cutting the last word
-
+) -> np.ndarray:
+    """Return the audio clip as an int16 numpy array at AUDIO_SAMPLE_RATE Hz mono."""
     rec_ts = audio_info.recording_start.timestamp()
     start_ms = int((phrase_start.timestamp() - rec_ts) * 1000)
     end_ms = int((phrase_end.timestamp() - rec_ts) * 1000) + AUDIO_END_PADDING_MS
 
-    audio = AudioSegment.from_mp3(audio_info.path)
+    audio = _load_audio_cached(audio_info.path)
     clip = audio[max(0, start_ms):end_ms]
-    clip.export(str(output_path), format="mp3")
-
-    # Embed temporal metadata as custom ID3 TXXX frames
-    try:
-        tags = ID3(str(output_path))
-    except ID3NoHeaderError:
-        tags = ID3()
-
-    for desc, value in [
-        ("phrase_start", phrase_start.isoformat()),
-        ("phrase_end", phrase_end.isoformat()),
-        ("recording_start", audio_info.recording_start.isoformat()),
-        ("source_frequency", config.SOURCE_FREQUENCY),
-    ]:
-        tags.add(TXXX(encoding=3, desc=desc, text=value))
-
-    tags.save(str(output_path))
+    return np.array(clip.get_array_of_samples(), dtype=np.int16)  # type: ignore[union-attr]
 
 
 # ─── 4. Trajectory extraction ─────────────────────────────────────────────────
@@ -226,20 +215,14 @@ def load_trajectory(
     n_before: int = N_TRAJ_BEFORE,
     n_after: int = N_TRAJ_AFTER,
 ) -> Optional[pd.DataFrame]:
-    """Load the ADS-B trajectory window for (icao24, callsign) around phrase_dt.
-
-    Returns a DataFrame with columns TRAJ_COLUMNS_OUT and at most
-    ``n_before + 1 + n_after`` rows, or None if no data is found.
-
-    Rule: if on_ground is True for a point, geo_altitude is forced to 0.
-    """
+    """Return a DataFrame (TRAJ_COLUMNS_OUT) of up to n_before+1+n_after rows."""
     phrase_unix = int(phrase_dt.timestamp())
     ts_start = phrase_unix - TRAJ_SEARCH_BEFORE_S
     ts_end = phrase_unix + TRAJ_SEARCH_AFTER_S
 
     relevant_csvs = _csv_files_for_window(ts_start, ts_end, csv_time_index)
     if not relevant_csvs:
-        log.warning(f"No CSV files cover time window for {icao24}/{callsign} at {phrase_dt.isoformat()}")
+        log.warning(f"No CSV covers window for {icao24}/{callsign} at {phrase_dt.isoformat()}")
         return None
 
     frames: list[pd.DataFrame] = []
@@ -256,7 +239,7 @@ def load_trajectory(
             frames.append(subset)
 
     if not frames:
-        log.warning(f"No ADS-B rows found for {icao24}/{callsign} around {phrase_dt.isoformat()}")
+        log.warning(f"No ADS-B rows for {icao24}/{callsign} around {phrase_dt.isoformat()}")
         return None
 
     combined = (
@@ -265,11 +248,8 @@ def load_trajectory(
         .sort_values("time_position")
         .reset_index(drop=True)
     )
-
-    # on_ground → geo_altitude = 0
     combined.loc[combined["on_ground"].astype(bool), "geo_altitude"] = 0.0
 
-    # Find the point closest to phrase_unix, then slice the window
     diffs = (combined["time_position"] - phrase_unix).abs()
     center_idx = int(diffs.idxmin())
     start_idx = max(0, center_idx - n_before)
@@ -289,22 +269,36 @@ def build_metadata(
     match: dict,
     match_type: str,
     recording_start: Optional[datetime],
-    traj_df: Optional[pd.DataFrame],
+    traj_df: pd.DataFrame,
     sample_idx: int,
+    phrase_start: datetime,
+    audio_n_samples: int,
+    shard_idx: int,
+    pos_in_shard: int,
 ) -> dict:
-    """Assemble the metadata dict for one sample."""
-    traj_meta: dict = {}
-    if traj_df is not None and not traj_df.empty:
-        traj_meta = {
-            "n_points": len(traj_df),
-            "traj_time_start": traj_df["timestamp"].iloc[0],
-            "traj_time_end": traj_df["timestamp"].iloc[-1],
-            "columns": TRAJ_COLUMNS_OUT,
-        }
+    phrase_end_dt = datetime.fromisoformat(match["phrase_end"])
+    phrase_duration_s = (phrase_end_dt - phrase_start).total_seconds()
+    time_of_day_utc_h = phrase_start.hour + phrase_start.minute / 60.0 + phrase_start.second / 3600.0
+
+    # Trajectory point closest to phrase_start
+    center_pos = int((traj_df["time_position"] - phrase_start.timestamp()).abs().idxmin())
+    center_row = traj_df.iloc[center_pos]
+
+    traj_meta: dict = {
+        "n_points": len(traj_df),
+        "traj_time_start": traj_df["timestamp"].iloc[0],
+        "traj_time_end": traj_df["timestamp"].iloc[-1],
+        "numeric_columns": TRAJ_NUMERIC_COLS,
+        "icao24_per_point": traj_df["icao24"].tolist(),
+        "callsign_per_point": traj_df["callsign"].tolist(),
+        "timestamp_per_point": traj_df["timestamp"].tolist(),
+    }
 
     return {
         "sample_index": sample_idx,
-        "source_frequency": config.SOURCE_FREQUENCY,
+        "shard_idx": shard_idx,
+        "pos_in_shard": pos_in_shard,
+        "source_frequency": config.TOWER_NAME,
         "icao24": icao24,
         "callsign": callsign,
         "flight_start": flight_start,
@@ -313,45 +307,87 @@ def build_metadata(
         "detected_callsign": match["detected_callsign"],
         "phrase_start": match["phrase_start"],
         "phrase_end": match["phrase_end"],
+        "phrase_duration_s": phrase_duration_s,
+        "time_of_day_utc_h": time_of_day_utc_h,
         "transcription_text": match["transcription_text"],
         "unit_type": match["unit_type"],
         "recording_start": recording_start.isoformat() if recording_start else None,
+        "audio_sample_rate": AUDIO_SAMPLE_RATE,
+        "audio_n_samples": audio_n_samples,
+        "lat_at_phrase": float(center_row["latitude"]),
+        "lon_at_phrase": float(center_row["longitude"]),
+        "alt_at_phrase": float(center_row["geo_altitude"]),
         "trajectory": traj_meta,
     }
 
 
-# ─── 6. Save sample ───────────────────────────────────────────────────────────
+# ─── 6. HDF5 shard management ─────────────────────────────────────────────────
+
+
+def init_shards(output_dir: Path, total_samples: int) -> dict[int, threading.Lock]:
+    """Pre-allocate HDF5 shard files; skip existing ones for resume support."""
+    n_shards = math.ceil(total_samples / SHARD_SIZE)
+    locks: dict[int, threading.Lock] = {}
+
+    for i in range(n_shards):
+        shard_path = output_dir / f"shard_{i:04d}.h5"
+        size = min(SHARD_SIZE, total_samples - i * SHARD_SIZE)
+        locks[i] = threading.Lock()
+
+        if shard_path.exists():
+            continue
+
+        with h5py.File(shard_path, "w") as f:
+            f.create_dataset("waveforms", shape=(size,), dtype=h5py.vlen_dtype(np.int16))
+            f.create_dataset(
+                "trajectories",
+                shape=(size, N_TRAJ_TOTAL, N_TRAJ_NUMERIC),
+                dtype=np.float32,
+                compression="gzip",
+                chunks=(min(256, size), N_TRAJ_TOTAL, N_TRAJ_NUMERIC),
+            )
+            f.create_dataset("sample_indices", shape=(size,), dtype=np.int32, fillvalue=-1)
+            f.create_dataset("metadata_json", shape=(size,), dtype=h5py.string_dtype())
+
+    return locks
+
+
+def collect_done_indices(output_dir: Path) -> set[int]:
+    """Scan existing shards and return the set of already-written sample indices."""
+    done: set[int] = set()
+    for shard_path in sorted(output_dir.glob("shard_*.h5")):
+        with h5py.File(shard_path, "r") as f:
+            done.update(int(i) for i in f["sample_indices"][:] if i >= 0)
+    return done
+
+
+# ─── 7. Save sample ───────────────────────────────────────────────────────────
 
 
 def save_sample(
     output_dir: Path,
     sample_idx: int,
-    audio_info: Optional[AudioFileInfo],
-    phrase_start: datetime,
-    phrase_end: datetime,
-    traj_df: Optional[pd.DataFrame],
+    waveform: np.ndarray,
+    traj_df: pd.DataFrame,
     metadata: dict,
+    shard_locks: dict[int, threading.Lock],
 ) -> None:
-    """Write audio, trajectory, and metadata to OUTPUT_DIR/sample_{idx:06d}/."""
-    sample_dir = output_dir / f"sample_{sample_idx:06d}"
-    sample_dir.mkdir(parents=True, exist_ok=True)
+    """Write one sample (waveform, trajectory, metadata) into its HDF5 shard."""
+    shard_idx = sample_idx // SHARD_SIZE
+    pos = sample_idx % SHARD_SIZE
+    shard_path = output_dir / f"shard_{shard_idx:04d}.h5"
 
-    # --- Audio ---
-    if audio_info is not None:
-        cut_and_save_audio(audio_info, phrase_start, phrase_end, sample_dir / "audio.mp3")
+    traj_array = traj_df[TRAJ_NUMERIC_COLS].values[:N_TRAJ_TOTAL].astype(np.float32)
 
-    # --- Trajectory ---
-    # Each column saved as a named array; load with np.load('trajectory.npz')
-    if traj_df is not None and not traj_df.empty:
-        arrays: dict[str, np.ndarray] = {col: traj_df[col].to_numpy() for col in TRAJ_COLUMNS_OUT}
-        np.savez_compressed(str(sample_dir / "trajectory.npz"), **arrays)  # type: ignore[call-arg]
-
-    # --- Metadata ---
-    with open(sample_dir / "metadata.json", "w", encoding="utf-8") as fh:
-        json.dump(metadata, fh, indent=2, ensure_ascii=False)
+    with shard_locks[shard_idx]:
+        with h5py.File(shard_path, "a") as f:
+            f["waveforms"][pos] = waveform
+            f["trajectories"][pos] = traj_array
+            f["sample_indices"][pos] = sample_idx
+            f["metadata_json"][pos] = json.dumps(metadata, ensure_ascii=False)
 
 
-# ─── 7. Process a single match ────────────────────────────────────────────────
+# ─── 8. Process a single match ────────────────────────────────────────────────
 
 
 def process_single_match(
@@ -362,28 +398,39 @@ def process_single_match(
     audio_index: list[AudioFileInfo],
     csv_time_index: dict[Path, tuple[int, int]],
     output_dir: Path,
+    shard_locks: dict[int, threading.Lock],
+    done_indices: set[int],
 ) -> None:
-    """Full pipeline for one (flight, match_type, match) tuple."""
+    if sample_idx in done_indices:
+        return
+
     icao24: str = flight["icao24"]
     callsign: str = flight["callsign_adsb"].strip()
-
     phrase_start = datetime.fromisoformat(match["phrase_start"])
     phrase_end = datetime.fromisoformat(match["phrase_end"])
 
-    # Audio
     audio_info = find_audio_file(phrase_start, audio_index)
     if audio_info is None:
-        log.warning(f"[{sample_idx:06d}] No audio file found for {phrase_start.isoformat()}")
+        log.warning(f"[{sample_idx:08d}] No audio file for {phrase_start.isoformat()}")
 
-    # Trajectory
     traj_df = load_trajectory(
         icao24=icao24,
         callsign=callsign,
         phrase_dt=phrase_start,
         csv_time_index=csv_time_index,
     )
-    if traj_df is None or traj_df.empty:
-        log.warning(f"[{sample_idx:06d}] No trajectory for {icao24}/{callsign} at {phrase_start.isoformat()}")
+    if traj_df is None or len(traj_df) < N_TRAJ_TOTAL:
+        log.warning(f"[{sample_idx:08d}] Incomplete trajectory ({len(traj_df) if traj_df is not None else 0}/{N_TRAJ_TOTAL}) — skipping.")
+        return
+
+    waveform = (
+        cut_audio_to_array(audio_info, phrase_start, phrase_end)
+        if audio_info is not None
+        else np.array([], dtype=np.int16)
+    )
+
+    shard_idx = sample_idx // SHARD_SIZE
+    pos_in_shard = sample_idx % SHARD_SIZE
 
     metadata = build_metadata(
         icao24=icao24,
@@ -395,84 +442,128 @@ def process_single_match(
         recording_start=audio_info.recording_start if audio_info else None,
         traj_df=traj_df,
         sample_idx=sample_idx,
+        phrase_start=phrase_start,
+        audio_n_samples=len(waveform),
+        shard_idx=shard_idx,
+        pos_in_shard=pos_in_shard,
     )
 
     save_sample(
         output_dir=output_dir,
         sample_idx=sample_idx,
-        audio_info=audio_info,
-        phrase_start=phrase_start,
-        phrase_end=phrase_end,
+        waveform=waveform,
         traj_df=traj_df,
         metadata=metadata,
-    )
-
-    log.info(
-        f"[{sample_idx:06d}] OK — {icao24}/{callsign} "
-        f"| {match['transcription_text'][:60]}"
+        shard_locks=shard_locks,
     )
 
 
-# ─── 8. Main entry point ──────────────────────────────────────────────────────
+# ─── 9. Retry wrapper ─────────────────────────────────────────────────────────
+
+_MAX_RETRIES: int = 5
+_RETRY_DELAY_S: float = 1.0
+
+
+def process_single_match_with_retry(
+    sample_idx: int,
+    flight: dict,
+    match: dict,
+    match_type: str,
+    audio_index: list[AudioFileInfo],
+    csv_time_index: dict[Path, tuple[int, int]],
+    output_dir: Path,
+    shard_locks: dict[int, threading.Lock],
+    done_indices: set[int],
+) -> bool:
+    if sample_idx in done_indices:
+        return True
+
+    for attempt in range(1, _MAX_RETRIES + 1):
+        try:
+            process_single_match(
+                sample_idx, flight, match, match_type,
+                audio_index, csv_time_index, output_dir,
+                shard_locks, done_indices,
+            )
+            return True
+        except Exception as exc:
+            log.warning(f"[{sample_idx:08d}] Attempt {attempt}/{_MAX_RETRIES} failed — {exc}")
+            if attempt < _MAX_RETRIES:
+                time.sleep(_RETRY_DELAY_S)
+    log.error(f"[{sample_idx:08d}] All {_MAX_RETRIES} attempts failed — skipping.")
+    return False
+
+
+# ─── 10. Main entry point ─────────────────────────────────────────────────────
 
 
 def run_modality_matching() -> None:
     """Build the full joint dataset from the postprocessed matches JSON."""
-    matches_path = config.INPUT_DIR / "flight_to_transcription_matches_postprocessed.json"
+    matches_path = config.INPUT_DIR / f"callsign_matches_{config.TOWER_NAME}_postprocessed.json"
     output_dir = config.OUTPUT_DIR
     output_dir.mkdir(parents=True, exist_ok=True)
-
-    log.info(f"Matches file : {matches_path}")
-    log.info(f"Audio dir    : {config.DATAVOICE_DIR}")
-    log.info(f"Trajectory dir: {config.DATATRAJECTORY_DIR}")
-    log.info(f"Output dir   : {output_dir}")
 
     with open(matches_path, encoding="utf-8") as fh:
         flights: list[dict] = json.load(fh)
 
-    log.info("Building audio file index …")
     audio_index = build_audio_file_index(config.DATAVOICE_DIR)
-    log.info(f"  {len(audio_index)} audio files found.")
-
-    log.info("Building CSV timestamp index …")
     csv_time_index = build_csv_time_index(config.DATATRAJECTORY_DIR)
-    log.info(f"  {len(csv_time_index)} CSV files indexed.")
 
-    # Flatten all (flight, match_type, match) tuples with a unique global index
-    work_items: list[tuple[int, dict, dict, str]] = []
+    # Flatten and sort by phrase_start so samples from the same MP3 are consecutive.
+    raw_items: list[tuple[dict, dict, str]] = []
     for flight in flights:
         for match_type, matches in flight.get("regex_matches", {}).items():
             for match in matches:
-                work_items.append((len(work_items), flight, match, match_type))
+                raw_items.append((flight, match, match_type))
 
-    log.info(f"Total samples: {len(work_items)}")
+    raw_items.sort(key=lambda t: t[1]["phrase_start"])
+
+    # Optional date filter — keeps indices stable (no re-indexing).
+    date_start = config.DATE_START
+    date_end = config.DATE_END
+    if date_start or date_end:
+        raw_items = [
+            (flight, match, match_type)
+            for flight, match, match_type in raw_items
+            if (date_start is None or match["phrase_start"] >= date_start)
+            and (date_end   is None or match["phrase_start"] <= date_end)
+        ]
+
+    work_items: list[tuple[int, dict, dict, str]] = [
+        (i, flight, match, match_type) for i, (flight, match, match_type) in enumerate(raw_items)
+    ]
+
+    total = len(work_items)
+    log.warning(f"Total samples: {total} → {math.ceil(total / SHARD_SIZE)} shards")
+
+    shard_locks = init_shards(output_dir, total)
+    done_indices = collect_done_indices(output_dir)
+    if done_indices:
+        log.warning(f"Resuming: {len(done_indices)} samples already done, skipping.")
 
     errors: list[tuple[int, Exception]] = []
 
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
         futures = {
             executor.submit(
-                process_single_match,
-                idx,
-                flight,
-                match,
-                match_type,
-                audio_index,
-                csv_time_index,
-                output_dir,
+                process_single_match_with_retry,
+                idx, flight, match, match_type,
+                audio_index, csv_time_index, output_dir,
+                shard_locks, done_indices,
             ): idx
             for idx, flight, match, match_type in work_items
         }
-        for future in as_completed(futures):
+        for future in tqdm.tqdm(as_completed(futures), total=len(futures), desc="Processing samples"):
             idx = futures[future]
             try:
-                future.result()
+                if not future.result():
+                    errors.append((idx, RuntimeError("all retries exhausted")))
             except Exception as exc:
-                log.error(f"[{idx:06d}] FAILED — {exc}")
+                log.error(f"[{idx:08d}] FAILED — {exc}")
                 errors.append((idx, exc))
 
-    n_ok = len(work_items) - len(errors)
-    log.info(f"Finished — {n_ok}/{len(work_items)} samples saved, {len(errors)} errors.")
+    n_ok = total - len(errors)
+    log.warning(f"Finished — {n_ok}/{total} samples saved, {len(errors)} errors.")
     if errors:
         log.warning(f"Failed indices: {sorted(i for i, _ in errors)}")
 

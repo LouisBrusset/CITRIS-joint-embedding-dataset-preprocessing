@@ -73,6 +73,7 @@ dependencies = [
     #"faster-whisper",
     "beautifulsoup4>=4.14.3",
     "transformers>=4.48.3",
+    "h5py",
 ]
 
 [tool.uv.sources]

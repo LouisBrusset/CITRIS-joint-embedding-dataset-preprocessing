@@ -49,3 +49,4 @@ src/joint_embedding_dataset/audio_transcription/huggingface_token.json
 
 ## But keep this specific file
 #
+!data/others/flight_callsigns.csv

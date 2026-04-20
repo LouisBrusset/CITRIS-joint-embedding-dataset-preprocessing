@@ -18,6 +18,7 @@ from pathlib import Path
 
 # Third-party imports
 import pandas as pd
+import tqdm
 
 # Local imports
 from joint_embedding_dataset.multimodal_linking.link_transcription_to_flight import format_transcription
@@ -363,7 +364,7 @@ def link_flights_to_transcription(
 
     flight_row_matches: list[dict] = []
 
-    for _, flight in flights_df.iterrows():
+    for _, flight in tqdm.tqdm(flights_df.iterrows(), total=len(flights_df), desc="Linking flights"):
         adsb_callsign = _to_compact_alnum(str(flight["callsign"]))
         icao24 = str(flight["icao24"]) if flight["icao24"] is not None else None
         flight_start = _parse_iso_datetime(str(flight["timestamp_start"]))
