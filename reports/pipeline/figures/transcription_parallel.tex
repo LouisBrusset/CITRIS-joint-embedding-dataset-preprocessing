@@ -1,0 +1,97 @@
+% Transcription parallelisation and VRAM-aware pool figure
+\begin{tikzpicture}[
+  node distance = 0.5cm and 0.8cm,
+  box/.style  = {draw, thick, rounded corners=3pt, align=center,
+                 font=\footnotesize, minimum height=0.7cm},
+  gpu/.style  = {box, fill=audiogreen!20, draw=audiogreen!80,
+                 minimum width=2.1cm},
+  mp3/.style  = {box, fill=adsbblue!15, draw=adsbblue!70,
+                 minimum width=1.8cm},
+  queue/.style= {box, fill=yellow!20, draw=orange!70,
+                 minimum width=2.4cm},
+  worker/.style={box, fill=linkpurple!15, draw=linkpurple!70,
+                 minimum width=2.2cm, minimum height=0.9cm},
+  outbox/.style = {box, fill=jointorange!15, draw=jointorange!70,
+                 minimum width=2.2cm},
+  arrow/.style= {-{Stealth[length=5pt]}, thick},
+  label/.style= {font=\scriptsize\itshape, color=darkgray},
+]
+
+% ---- VRAM probe (top-left) ----
+\node[box, fill=gray!10, draw=gray, minimum width=4.5cm, minimum height=1.4cm,
+      align=center] (vramprobe) at (0,0)
+  {\textbf{VRAM probe}\\[3pt]
+   \texttt{torch.cuda.synchronize()}\\
+   \texttt{free\_gb = mem\_get\_info(0)}};
+
+% Arrow down to model pool builder
+\node[box, fill=yellow!15, draw=orange!60, minimum width=4.5cm,
+      below=0.5cm of vramprobe, align=center] (poolbuilder)
+  {\textbf{Model pool builder}\\[2pt]
+   Load model $\to$ re-measure free VRAM\\
+   Repeat until free\,VRAM\,$<$\,4\,GB headroom};
+
+\draw[arrow] (vramprobe) -- (poolbuilder)
+  node[midway, right=3pt, label] {free VRAM};
+
+% Pool Queue (right of builder)
+\node[queue, right=1.3cm of poolbuilder, minimum height=1.8cm,
+      minimum width=1.8cm, align=center] (queue)
+  {\textbf{Model}\\[1pt]\textbf{Queue}\\[4pt]
+   $W_1$\\$W_2$\\$\vdots$\\$W_N$};
+
+\draw[arrow] (poolbuilder) -- (queue)
+  node[midway, above, label] {$N$ instances};
+
+% ---- MP3 files (left column) ----
+\node[mp3, below=1.6cm of poolbuilder, xshift=-2.4cm] (f1) {file\_1.mp3};
+\node[mp3, below=0.3cm of f1]                         (f2) {file\_2.mp3};
+\node[mp3, below=0.3cm of f2]                         (f3) {file\_3.mp3};
+\node[font=\scriptsize, below=0.1cm of f3]            (fdots) {$\vdots$};
+
+% ---- ThreadPoolExecutor workers ----
+\node[worker, right=1.0cm of f1] (t1)
+  {Thread 1\\{\footnotesize\texttt{acquire($W_k$)}}\\{\footnotesize Whisper inference}};
+\node[worker, right=1.0cm of f2] (t2)
+  {Thread 2\\{\footnotesize\texttt{acquire($W_k$)}}\\{\footnotesize Whisper inference}};
+\node[worker, right=1.0cm of f3] (t3)
+  {Thread 3\\{\footnotesize\texttt{acquire($W_k$)}}\\{\footnotesize Whisper inference}};
+
+\draw[arrow, adsbblue!70] (f1) -- (t1);
+\draw[arrow, adsbblue!70] (f2) -- (t2);
+\draw[arrow, adsbblue!70] (f3) -- (t3);
+
+% Model handoff arrows
+\draw[arrow, audiogreen!80, dashed] (queue.south) |-
+  node[near end, above, label] {model lease} (t1.east);
+\draw[arrow, audiogreen!80, dashed] (queue.south) |- (t2.east);
+\draw[arrow, audiogreen!80, dashed] (queue.south) |- (t3.east);
+
+% ---- Outputs (right column) ----
+\node[outbox, right=0.9cm of t1] (j1) {JSON + .tmp\\$\to$ atomic rename};
+\node[outbox, right=0.9cm of t2] (j2) {JSON + .tmp\\$\to$ atomic rename};
+\node[outbox, right=0.9cm of t3] (j3) {JSON + .tmp\\$\to$ atomic rename};
+
+\draw[arrow] (t1) -- (j1);
+\draw[arrow] (t2) -- (j2);
+\draw[arrow] (t3) -- (j3);
+
+% ---- SRT merge ----
+\node[box, fill=adsbblue!20, draw=adsbblue, minimum width=2.8cm,
+      right=0.7cm of j2, yshift=-0.0cm] (srt)
+  {\textbf{SRT merge}\\(after every file)\\$\to$ partial SRT on disk};
+
+\draw[arrow, gray!70] (j1.east) -- ++(0.3,0) |- (srt.north);
+\draw[arrow, gray!70] (j2) -- (srt);
+\draw[arrow, gray!70] (j3.east) -- ++(0.3,0) |- (srt.south);
+
+% ---- GPU label ----
+\begin{scope}[on background layer]
+  \node[draw=audiogreen!50, fill=audiogreen!5, dashed, thick,
+        rounded corners=6pt,
+        fit=(vramprobe)(poolbuilder)(queue)(t1)(t2)(t3),
+        inner sep=6pt, label={[audiogreen!70, font=\small\bfseries]
+        north:Single-GPU path (ThreadPoolExecutor)}] {};
+\end{scope}
+
+\end{tikzpicture}

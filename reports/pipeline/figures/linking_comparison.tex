@@ -1,0 +1,69 @@
+% Multimodal linking comparison figure
+\begin{tikzpicture}[
+  node distance = 0.5cm and 0.7cm,
+  box/.style    = {draw, thick, rounded corners=3pt, align=center,
+                   font=\footnotesize, minimum height=0.75cm,
+                   minimum width=3.0cm},
+  arrow/.style  = {-{Stealth[length=5pt]}, thick},
+  title/.style  = {font=\small\bfseries, align=center},
+  failbox/.style = {box, fill=red!10, draw=red!60},
+  okbox/.style   = {box, fill=audiogreen!15, draw=audiogreen!70},
+  adsbbox/.style = {box, fill=adsbblue!20, draw=adsbblue},
+  srtbox/.style  = {box, fill=linkpurple!15, draw=linkpurple!60},
+]
+
+% ===========================
+% LEFT COLUMN — Old approach
+% ===========================
+\node[title] (ltitle) at (-3.5, 0)
+  {\color{red!70}Old approach\\[-1pt]\small\itshape (transcription $\to$ flight)};
+
+\node[srtbox,  below=0.5cm  of ltitle]  (lsrt)    {SRT transcription\\text};
+\node[failbox, below=0.45cm of lsrt]    (lphone)  {Phonetic normalisation\\+ regex extraction};
+\node[failbox, below=0.45cm of lphone]  (lcall)   {Detected callsign\\(fragile, error-prone)};
+\node[adsbbox, below=0.45cm of lcall]   (ladsb)   {ADS-B lookup\\(no temporal filter)};
+\node[failbox, below=0.45cm of ladsb]   (lresult) {Ambiguous match\\multiple occurrences};
+
+\draw[arrow] (lsrt)    -- (lphone);
+\draw[arrow] (lphone)  -- (lcall);
+\draw[arrow] (lcall)   -- (ladsb);
+\draw[arrow] (ladsb)   -- (lresult);
+
+% Pain-point annotations
+\node[font=\scriptsize, color=red!70, right=0.15cm of lphone, align=left]
+  {Whisper mis-transcribes\\callsign digits};
+\node[font=\scriptsize, color=red!70, right=0.15cm of lresult, align=left]
+  {Same callsign, many\\flights $\to$ false positives};
+
+% ===========================
+% RIGHT COLUMN — New approach
+% ===========================
+\node[title] at (3.5, 0) (rtitle)
+  {\color{audiogreen!80}Final approach\\[-1pt]\small\itshape (flight $\to$ transcription)};
+
+\node[adsbbox, below=0.5cm  of rtitle]  (radsb)   {ADS-B flight\\(ICAO24, callsign, window)};
+\node[okbox,   below=0.45cm of radsb]   (rwin)    {Temporal search\\window $[t_0-\Delta, t_1+\Delta]$};
+\node[srtbox,  below=0.45cm of rwin]    (rsrt)    {Filtered SRT blocks\\in window};
+\node[okbox,   below=0.45cm of rsrt]    (rpatt)   {Multi-pattern regex\\(full, suffix, telephony\ldots)};
+\node[okbox,   below=0.45cm of rpatt]   (rdedup)  {Priority deduplication};
+\node[okbox,   below=0.45cm of rdedup]  (rresult) {Ranked matches\\with timestamps};
+
+\draw[arrow] (radsb)   -- (rwin);
+\draw[arrow] (rwin)    -- (rsrt);
+\draw[arrow] (rsrt)    -- (rpatt);
+\draw[arrow] (rpatt)   -- (rdedup);
+\draw[arrow] (rdedup)  -- (rresult);
+
+% Benefit annotations
+\node[font=\scriptsize, color=audiogreen!80, left=0.15cm of rwin, align=right]
+  {Eliminates same-callsign\\confusion across flights};
+\node[font=\scriptsize, color=audiogreen!80, left=0.15cm of rpatt, align=right]
+  {Tolerates Whisper\\separators (\texttt{A F R 1-2-3-4})};
+
+% ===========================
+% Separator
+% ===========================
+\draw[gray!40, thick, dashed] (0, 0.3) -- (0, -7.0);
+\node[font=\scriptsize\itshape, color=gray!60, rotate=90] at (0,-3.2) {vs.};
+
+\end{tikzpicture}

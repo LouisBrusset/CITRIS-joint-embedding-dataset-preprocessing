@@ -24,6 +24,9 @@ env/
 
 # Logs
 *.log
+*.aux
+*.out
+*.toc
 
 # Test generated directories
 htmlcov/

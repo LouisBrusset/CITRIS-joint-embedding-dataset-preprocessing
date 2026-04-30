@@ -1,0 +1,355 @@
+\documentclass[11pt,a4paper]{article}
+
+% ---------- Packages ----------
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage{lmodern}
+\usepackage{geometry}
+\geometry{top=2.5cm,bottom=2.5cm,left=2.8cm,right=2.8cm}
+
+\usepackage{microtype}
+\usepackage{parskip}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+% TikZ
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit, calc,
+                decorations.pathreplacing, backgrounds, shadows}
+
+% Hyperlinks
+\usepackage[colorlinks=true, linkcolor=blue!60!black, urlcolor=blue!60!black,
+            citecolor=blue!60!black]{hyperref}
+
+% Code listings
+\usepackage{listings}
+\lstset{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{gray!10},
+  frame=single,
+  rulecolor=\color{gray!40},
+  breaklines=true,
+  captionpos=b,
+}
+
+% ---------- Colors ----------
+\definecolor{adsbblue}{RGB}{41,128,185}
+\definecolor{audiogreen}{RGB}{39,174,96}
+\definecolor{linkpurple}{RGB}{142,68,173}
+\definecolor{jointorange}{RGB}{211,84,0}
+\definecolor{lightgray}{RGB}{240,240,240}
+\definecolor{darkgray}{RGB}{80,80,80}
+
+% ---------- Section style ----------
+\titleformat{\section}{\large\bfseries\color{darkgray}}{}{0em}{}[\titlerule]
+\titleformat{\subsection}{\normalsize\bfseries\color{darkgray!80}}{}{0em}{}
+
+% ---------- Meta ----------
+\title{\textbf{CITRIS Voice$\times$Trajectory Dataset}\\[0.4em]
+       \large Preprocessing Pipeline — Technical Overview}
+\author{Louis Brusset}
+\date{April 2026}
+
+% ======================================================================
+\begin{document}
+\maketitle
+\tableofcontents
+\vspace{1em}
+
+% ======================================================================
+\section{Overview}
+\label{sec:overview}
+
+This document describes the preprocessing pipeline used to build the
+\emph{CITRIS Voice$\times$Trajectory} dataset, a multimodal corpus of
+paired Air Traffic Control (ATC) voice communications and ADS-B aircraft
+trajectories. The final dataset consists of sharded HDF5 files, each
+containing aligned waveform clips, 14-point trajectory windows, and rich
+metadata. The pipeline is divided into four stages:
+
+\begin{enumerate}[leftmargin=*, label=\arabic*.]
+  \item \textbf{ADS-B Filtering} — load, clean, and geometrically
+        transform raw ADS-B CSV data into fixed-length trajectory sequences.
+  \item \textbf{Audio Transcription} — transcribe ATC MP3 recordings with
+        OpenAI Whisper, using GPU/VRAM-aware parallelism.
+  \item \textbf{Multimodal Linking} — match callsigns heard in transcriptions
+        to the corresponding ADS-B flights.
+  \item \textbf{Joint Dataset Assembly} — extract audio clips and trajectory
+        windows for every matched pair and serialize them into HDF5 shards.
+\end{enumerate}
+
+\begin{figure}[h]
+\centering
+\input{figures/pipeline_overview.tex}
+\caption{High-level view of the preprocessing pipeline.}
+\label{fig:overview}
+\end{figure}
+
+% ======================================================================
+\section{ADS-B Filtering and Geometric Transformations}
+\label{sec:adsb}
+
+\subsection{Data Source and Cleaning}
+
+ADS-B data arrives as hourly CSV files. Each row contains: ICAO24
+transponder code, callsign, Unix timestamp (\texttt{time\_position}),
+WGS84 coordinates (\texttt{latitude}, \texttt{longitude},
+\texttt{geo\_altitude}), \texttt{velocity} (ground speed in m/s),
+\texttt{true\_track} (heading clockwise from North), and
+\texttt{vertical\_rate}. Cleaning steps include:
+
+\begin{itemize}[leftmargin=*]
+  \item Drop rows with missing velocity (invalid transponder messages).
+  \item Zero-fill missing altitude and vertical rate.
+  \item Backward-fill callsign gaps of up to five consecutive rows.
+  \item Assert no remaining NaN values before proceeding.
+\end{itemize}
+
+\subsection{Geometric Transformations}
+
+Raw geodetic coordinates are poorly suited for neural network inputs: the
+longitude axis is non-linear and the units of the three spatial dimensions
+are incompatible. Two geometric transformations convert the data to a
+local tangent-plane Cartesian frame centered on the Bay Area
+(37.0°\,N, 123.0°\,W).
+
+\paragraph{Cartesian position.}
+\begin{equation}
+\begin{aligned}
+  x &= (R + h)\,(\lambda - \lambda_0)\,\cos\phi \\
+  y &= (R + h)\,(\phi   - \phi_0) \\
+  z &= h
+\end{aligned}
+\label{eq:cartpos}
+\end{equation}
+where $\phi,\lambda$ are latitude and longitude in radians,
+$\phi_0,\lambda_0$ is the reference point, $h$ is geodetic altitude
+and $R = 6{,}371\,\text{km}$ is the mean Earth radius.
+$x$ and $y$ are expressed in metres and represent the East–West and
+North–South offsets from the reference point respectively.
+
+\paragraph{Cartesian velocity.}
+\begin{equation}
+  v_x = v\,\cos\theta,\qquad
+  v_y = v\,\sin\theta,\qquad
+  v_z = \dot{h}
+\label{eq:cartvel}
+\end{equation}
+where $v$ is the scalar ground speed, $\theta$ the true-track heading
+converted to mathematical radians, and $\dot{h}$ the vertical rate.
+
+\begin{figure}[h]
+\centering
+\input{figures/adsb_transform.tex}
+\caption{Left: WGS84 geodetic coordinates. Right: local tangent-plane
+Cartesian frame used as neural-network input. The feature vector for
+each ADS-B ping is extended from 6 to 12 components.}
+\label{fig:adsbxform}
+\end{figure}
+
+\subsection{Sequence Extraction}
+
+After conversion, aircraft trajectories are sliced into fixed-length
+windows of \textbf{14 time steps} using a sliding window. Flight
+boundaries are detected when (a) the callsign changes or (b) the gap
+between consecutive pings exceeds two minutes. A continuity buffer of 13
+points is carried over between consecutive CSV files so that long flights
+are not truncated at file boundaries. The output is a NetCDF4 file with
+dimensions \texttt{(sample, 14, F)} where $F \in \{6,9,12\}$ depending
+on which transformations are enabled.
+
+% ======================================================================
+\section{Audio Transcription}
+\label{sec:audio}
+
+Transcription is handled by a six-stage pipeline
+(\texttt{transcript0}–\texttt{transcript6}). The final stage,
+\texttt{transcript6\_srt\_generator.py}, orchestrates all workers and
+produces SRT files with absolute UTC timestamps. This section focuses on
+the acceleration strategies implemented in that module.
+
+\subsection{VRAM-Aware Model Pool}
+
+Running multiple Whisper instances in parallel on a single GPU is the
+most effective way to maximise throughput, but loading too many instances
+causes out-of-memory (OOM) errors. The module solves this with a
+\emph{greedy VRAM-aware model pool}:
+
+\begin{enumerate}[leftmargin=*, label=\arabic*.]
+  \item Synchronise the CUDA stream and query free VRAM:
+\begin{lstlisting}[language=Python]
+torch.cuda.synchronize()
+free_bytes, _ = torch.cuda.mem_get_info(0)
+free_gb = free_bytes / (1024 ** 3)
+\end{lstlisting}
+  \item Load one Whisper instance into VRAM.
+  \item Re-measure free VRAM. If it drops below a configurable headroom
+        (default \textbf{4\,GB}), stop loading.
+  \item Otherwise repeat from step 2.
+\end{enumerate}
+
+The resulting pool of $N$ model instances is placed in a thread-safe
+\texttt{Queue}. Each worker acquires a model from the queue, runs
+inference, and returns it, ensuring no two workers ever share an instance
+(CTranslate2 is not thread-safe) while still reusing GPU memory.
+
+\subsection{Parallelisation Strategy}
+
+The execution strategy is chosen at startup based on hardware:
+
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Hardware} & \textbf{Executor} & \textbf{Workers} \\
+\midrule
+CPU only & Sequential & 1 (global model) \\
+Single GPU, auto & \texttt{ThreadPoolExecutor} & $N$ (VRAM-limited) \\
+Single GPU, manual & \texttt{ThreadPoolExecutor} & $N$ (user-specified) \\
+Multi-GPU & \texttt{ProcessPoolExecutor} & 1 process per GPU \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+On a single GPU, \emph{threads} are used rather than processes because
+CTranslate2 releases the Python GIL during inference, allowing true
+concurrency while keeping all instances in the same CUDA context.
+On multi-GPU setups, \emph{processes} are necessary to assign
+\texttt{CUDA\_VISIBLE\_DEVICES} per worker.
+
+The compute precision is automatically adapted:
+\texttt{int8\_float32} on CPU and \texttt{float16} on GPU.
+
+\begin{figure}[h]
+\centering
+\input{figures/transcription_parallel.tex}
+\caption{VRAM-aware model pool and parallel transcription flow.
+Each thread consumes a Whisper instance from the pool, transcribes one
+MP3 file, writes an atomic checkpoint, and returns the model.}
+\label{fig:transcpipeline}
+\end{figure}
+
+\subsection{Checkpoint and Resume}
+
+Each transcribed file is written atomically:
+\begin{enumerate}[leftmargin=*, label=\arabic*.]
+  \item Write result to a \texttt{.tmp} file.
+  \item Rename to final JSON (atomic on POSIX, near-atomic on Windows NTFS).
+\end{enumerate}
+On startup the module scans for already-completed JSON files and skips
+them, so a run interrupted by a power failure or OOM can be resumed
+without any repeated work. After every file completes, the partial SRT is
+updated on disk — the operator always has a valid, incomplete SRT to
+inspect.
+
+% ======================================================================
+\section{Multimodal Linking}
+\label{sec:linking}
+
+\subsection{Original Approach: Transcription $\to$ Flight}
+
+The first strategy (\texttt{link\_transcription\_to\_flight.py}) worked
+\emph{bottom-up}: parse the SRT file, detect callsign mentions in the
+text (using phonetic normalisation, regex patterns and telephony name
+replacement), then look up matching ADS-B records for each detected
+callsign.
+
+This approach turned out to be insufficiently precise for two reasons:
+\begin{itemize}[leftmargin=*]
+  \item Whisper frequently mis-transcribes ATC callsigns — digits are
+        swapped, letters are omitted, or phonetic words are merged —
+        making reliable callsign extraction from raw text very fragile.
+  \item Even when a callsign is correctly extracted, a text-only search
+        provides no temporal constraint: the same callsign may appear
+        many times across many hours, and without a flight window it is
+        hard to attribute a mention to the correct flight occurrence.
+\end{itemize}
+
+\subsection{Final Approach: Flight $\to$ Transcription}
+
+The final strategy (\texttt{link\_flight\_to\_transcription.py})
+\emph{inverts} the problem. Instead of asking
+\emph{``which flight does this text mention?''} it asks
+\emph{``which text mentions this flight?''}
+
+For every ADS-B flight (identified by ICAO24 + callsign + time window),
+the module:
+\begin{enumerate}[leftmargin=*, label=\arabic*.]
+  \item Defines a temporal search window around the flight
+        ($[\,t_\text{start} - \Delta_\text{pre},\;
+           t_\text{end}   + \Delta_\text{post}\,]$).
+  \item Retrieves all SRT blocks whose timestamps fall inside that window.
+  \item Builds \emph{multiple regex patterns} for the callsign, from
+        most to least specific:
+
+\begin{center}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}llc@{}}
+\toprule
+\textbf{Pattern name} & \textbf{Example match} & \textbf{Priority} \\
+\midrule
+\texttt{full\_callsign}         & \texttt{AFR 1234}        & 1000 \\
+\texttt{telephony\_with\_suffix} & \texttt{Air France 1234} & 950  \\
+\texttt{suffix\_only\_full}     & \texttt{1234}            & 900  \\
+\texttt{telephony\_name}        & \texttt{Air France}      & 50   \\
+\texttt{company\_prefix\_only}  & \texttt{AFR}             & 0    \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+  \item Searches patterns against both individual SRT blocks and
+        consecutive block pairs (to handle callsigns split across two
+        transmissions).
+  \item Deduplicates: if the same phrase is matched by several patterns,
+        only the highest-priority match is kept.
+\end{enumerate}
+
+Patterns allow arbitrary whitespace and hyphens between characters
+(e.g.\ \texttt{A[\textbackslash s\textbackslash -]*F[\textbackslash
+s\textbackslash -]*R}) to tolerate Whisper's tendency to insert
+separators within identifiers. A LRU cache keyed on callsign avoids
+recompiling the same regex dozens of times.
+
+The output is a JSON file listing, for each flight, all SRT blocks where
+the callsign was detected, along with the matched pattern type and the
+exact phrase timestamps — which become the audio clip boundaries in the
+next stage.
+
+\begin{figure}[h]
+\centering
+\input{figures/linking_comparison.tex}
+\caption{Comparison of the two linking strategies.
+The flight-first approach (right) is more robust because the temporal
+search window eliminates false positives from other flights with the
+same or similar callsigns.}
+\label{fig:linking}
+\end{figure}
+
+% ======================================================================
+\section{Joint Dataset Assembly}
+\label{sec:joint}
+
+The final stage (\texttt{joint\_voices\_and\_trajectories.py}) iterates
+over all matched (flight, phrase) pairs produced by the linking step and
+for each one:
+\begin{itemize}[leftmargin=*]
+  \item Loads and caches the relevant ADS-B CSVs, then extracts the
+        14-point trajectory window centred on the phrase timestamp.
+  \item Decodes the corresponding MP3 at 16\,kHz mono (cached with an
+        LRU eviction policy) and cuts the audio clip to the phrase
+        boundaries (with a 750\,ms tail padding).
+  \item Serialises both arrays plus rich JSON metadata into a
+        pre-allocated HDF5 shard file.
+\end{itemize}
+Processing is parallelised with a \texttt{ThreadPoolExecutor} and
+per-shard locks ensure race-free writes. The pipeline supports resuming
+from existing shards and retries transient I/O failures up to five times.
+
+% ======================================================================
+\end{document}

@@ -1,0 +1,87 @@
+% ADS-B geometric transformation figure
+\begin{tikzpicture}[
+  node distance = 0.45cm,
+  featlabel/.style={font=\footnotesize, align=left},
+  featbox/.style={draw, rounded corners=2pt, minimum width=3.4cm,
+                  minimum height=0.42cm, align=center, font=\footnotesize},
+  arrow/.style={-{Stealth[length=5pt]}, thick},
+  section/.style={font=\small\bfseries, color=darkgray},
+]
+
+% ---- LEFT: raw feature vector ----
+\node[section] (rawlabel) at (0,0) {Raw ADS-B ping};
+
+\node[featbox, fill=adsbblue!20, draw=adsbblue, below=0.3cm of rawlabel] (lat)  {\texttt{latitude} $\phi$};
+\node[featbox, fill=adsbblue!20, draw=adsbblue, below=0.05cm of lat]     (lon)  {\texttt{longitude} $\lambda$};
+\node[featbox, fill=adsbblue!20, draw=adsbblue, below=0.05cm of lon]     (alt)  {\texttt{geo\_altitude} $h$};
+\node[featbox, fill=gray!15,     draw=gray,     below=0.05cm of alt]     (vel)  {\texttt{velocity} $v$};
+\node[featbox, fill=gray!15,     draw=gray,     below=0.05cm of vel]     (trk)  {\texttt{true\_track} $\theta$};
+\node[featbox, fill=gray!15,     draw=gray,     below=0.05cm of trk]     (vrt)  {\texttt{vertical\_rate} $\dot{h}$};
+
+% brace on left
+\draw[decorate, decoration={brace, amplitude=5pt, mirror},
+      thick, adsbblue!70]
+  ([xshift=-4pt]lat.north west) -- ([xshift=-4pt]alt.south west)
+  node[midway, left=6pt, font=\footnotesize\itshape, color=adsbblue!80]
+       {geodetic};
+
+\draw[decorate, decoration={brace, amplitude=5pt, mirror},
+      thick, gray!60]
+  ([xshift=-4pt]vel.north west) -- ([xshift=-4pt]vrt.south west)
+  node[midway, left=6pt, font=\footnotesize\itshape, color=gray!60]
+       {kinematic};
+
+% ---- MIDDLE: transform box ----
+\node[draw, thick, rounded corners=5pt, fill=yellow!10,
+      minimum width=2.8cm, minimum height=2.8cm, align=center,
+      font=\small, right=1.6cm of lon] (transform)
+  {\textbf{Geometric}\\[2pt]\textbf{Transform}\\[6pt]
+   $x = (R+h)\Delta\lambda\cos\phi$\\
+   $y = (R+h)\Delta\phi$\\
+   $z = h$\\[4pt]
+   $v_x = v\cos\theta$\\
+   $v_y = v\sin\theta$\\
+   $v_z = \dot{h}$};
+
+% arrows into transform
+\draw[arrow, adsbblue!70] (lat.east)  -| ([xshift=-0.5cm]transform.west) -- (transform.west);
+\draw[arrow, adsbblue!70] (lon.east)  -| ([xshift=-0.5cm]transform.west);
+\draw[arrow, adsbblue!70] (alt.east)  -| ([xshift=-0.5cm]transform.west);
+\draw[arrow, gray!60]     (vel.east)  -| ([xshift=-0.5cm]transform.west);
+\draw[arrow, gray!60]     (trk.east)  -| ([xshift=-0.5cm]transform.west);
+\draw[arrow, gray!60]     (vrt.east)  -| ([xshift=-0.5cm]transform.west);
+
+% ---- RIGHT: output feature vector ----
+\node[section, right=1.6cm of transform] (outlabel) {Extended feature vector};
+
+\node[featbox, fill=gray!15, draw=gray,     below=0.3cm of outlabel]  (olon) {\texttt{longitude} $\lambda$};
+\node[featbox, fill=gray!15, draw=gray,     below=0.05cm of olon]     (olat) {\texttt{latitude} $\phi$};
+\node[featbox, fill=gray!15, draw=gray,     below=0.05cm of olat]     (oalt) {\texttt{geo\_altitude} $h$};
+\node[featbox, fill=gray!15, draw=gray,     below=0.05cm of oalt]     (ovel) {\texttt{velocity} $v$};
+\node[featbox, fill=gray!15, draw=gray,     below=0.05cm of ovel]     (otrk) {\texttt{true\_track} $\theta$};
+\node[featbox, fill=gray!15, draw=gray,     below=0.05cm of otrk]     (ovrt) {\texttt{vertical\_rate} $\dot{h}$};
+\node[featbox, fill=adsbblue!25, draw=adsbblue, below=0.05cm of ovrt]  (ox)  {\texttt{x} (East, m)};
+\node[featbox, fill=adsbblue!25, draw=adsbblue, below=0.05cm of ox]    (oy)  {\texttt{y} (North, m)};
+\node[featbox, fill=adsbblue!25, draw=adsbblue, below=0.05cm of oy]    (oz)  {\texttt{z} (alt, m)};
+\node[featbox, fill=audiogreen!25, draw=audiogreen, below=0.05cm of oz]  (ovx) {\texttt{vx} (East, m/s)};
+\node[featbox, fill=audiogreen!25, draw=audiogreen, below=0.05cm of ovx] (ovy) {\texttt{vy} (North, m/s)};
+\node[featbox, fill=audiogreen!25, draw=audiogreen, below=0.05cm of ovy] (ovz) {\texttt{vz} (vert, m/s)};
+
+% arrow from transform to output
+\draw[arrow, thick] (transform.east) -- (olon.west |- transform.east)
+    node[midway, above, font=\footnotesize\itshape] {};
+
+% brace on right
+\draw[decorate, decoration={brace, amplitude=5pt},
+      thick, adsbblue!70]
+  ([xshift=4pt]ox.north east) -- ([xshift=4pt]oz.south east)
+  node[midway, right=6pt, font=\footnotesize\itshape, color=adsbblue!80,
+       align=left] {Cartesian\\position};
+
+\draw[decorate, decoration={brace, amplitude=5pt},
+      thick, audiogreen!80]
+  ([xshift=4pt]ovx.north east) -- ([xshift=4pt]ovz.south east)
+  node[midway, right=6pt, font=\footnotesize\itshape, color=audiogreen!80,
+       align=left] {Cartesian\\velocity};
+
+\end{tikzpicture}

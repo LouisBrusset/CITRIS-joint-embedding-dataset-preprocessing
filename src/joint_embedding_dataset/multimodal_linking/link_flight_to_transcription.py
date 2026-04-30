@@ -546,10 +546,15 @@ def postprocess_results(
 
     if allowed_match_types is not None:
         enabled_types = {k for k, v in allowed_match_types.items() if v}
-        records = [
-            item for item in records
-            if any(match_type in enabled_types for match_type in item.get("regex_matches", {}))
-        ]
+        filtered_records = []
+        for item in records:
+            filtered_matches = {
+                k: v for k, v in item.get("regex_matches", {}).items()
+                if k in enabled_types
+            }
+            if filtered_matches:
+                filtered_records.append({**item, "regex_matches": filtered_matches})
+        records = filtered_records
 
     return records
 

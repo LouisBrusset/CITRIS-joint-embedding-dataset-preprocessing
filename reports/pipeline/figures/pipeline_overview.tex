@@ -1,0 +1,35 @@
+% Pipeline overview figure
+\begin{tikzpicture}[
+  node distance = 0.6cm and 1.1cm,
+  box/.style = {
+    rounded corners=4pt, draw, thick,
+    minimum width=2.6cm, minimum height=1.0cm,
+    align=center, font=\small\bfseries,
+    text=white
+  },
+  arrow/.style = {-{Stealth[length=6pt]}, thick, gray!70},
+  label/.style = {font=\footnotesize\itshape, text=darkgray, align=center},
+]
+
+% Stage boxes
+\node[box, fill=adsbblue]   (adsb)   {ADS-B\\Filtering};
+\node[box, fill=audiogreen, right=of adsb]  (audio)  {Audio\\Transcription};
+\node[box, fill=linkpurple, right=of audio] (link)   {Multimodal\\Linking};
+\node[box, fill=jointorange, right=of link] (joint)  {Joint\\Assembly};
+
+% Arrows between stages
+\draw[arrow] (adsb)  -- (audio);
+\draw[arrow] (audio) -- (link);
+\draw[arrow] (link)  -- (joint);
+
+% Input labels (above)
+\node[label, above=0.35cm of adsb]  {ADS-B CSV files};
+\node[label, above=0.35cm of audio] {ATC MP3 files};
+
+% Output labels (below)
+\node[label, below=0.35cm of adsb]  {NetCDF4\\trajectories};
+\node[label, below=0.35cm of audio] {SRT files\\(UTC timestamps)};
+\node[label, below=0.35cm of link]  {Callsign\\matches JSON};
+\node[label, below=0.35cm of joint] {HDF5 shards\\(waveform + traj)};
+
+\end{tikzpicture}

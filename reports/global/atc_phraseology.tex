@@ -1,0 +1,97 @@
+\documentclass{article}
+\usepackage{graphicx}   % Required for inserting images
+\usepackage{hyperref}   % For clickable links in references
+
+\title{ATC Phraseology Analysis}
+\author{Louis Brusset, Mathurin Petit}
+\date{March 2026}
+
+\begin{document}
+
+\maketitle
+
+\section{Aircraft Callsign Formats in ADS-B}
+
+Callsigns transmitted in ADS-B messages (DF 17) follow ICAO Annex 10 classifications. They are represented in a 7-character field and belong to one of three types:
+
+\begin{itemize}
+    \item \textbf{Type (a) – Registration Mark} \\
+          The aircraft’s nationality and registration marks (e.g., \texttt{N12345}, \texttt{VH-ABC}, \texttt{F-ABCD}). \\
+          \textit{Usage:} General aviation, private aircraft, and most non-commercial operations.
+
+    \item \textbf{Type (b) – ICAO Designator + Last 4 Characters of Registration} \\
+          A three-letter ICAO operator designator followed by the last four characters of the aircraft registration (e.g., \texttt{RYRBCDE} for registration \texttt{ABCDE}). \\
+          \textit{Usage:} Airlines operating multiple aircraft under a common call sign.
+
+    \item \textbf{Type (c) – ICAO Designator + Flight Number} \\
+          A three-letter ICAO operator designator followed by a flight number (1–4 digits, sometimes alphanumeric). \\
+          Examples: \texttt{DAL123}, \texttt{AFR4567}, \texttt{BAW8CW}. \\
+          \textit{Usage:} Commercial airlines, cargo operators, and business aviation when a flight number is assigned.
+\end{itemize}
+
+\subsection{Special Cases and Regional Variations}
+\begin{itemize}
+    \item \textbf{US N-Numbers:} \texttt{N} followed by 1–5 digits, or 1–4 digits + 1 letter, or 1–3 digits + 2 letters. Letters \texttt{I} and \texttt{O} are prohibited. \href{https://www.faa.gov/licenses_certificates/aircraft_certification/aircraft_registry/forming_nnumber}{FAA N-Number Formation Rules}
+    \item \textbf{Mission / Medical Flights:} Prefixes such as \texttt{LN} (medical) or \texttt{TN} (air taxi) may appear.
+    \item \textbf{Privacy / Managed Flights:} Some operators use non‑standard call signs (e.g., \texttt{DCM789}) to mask ownership.
+    \item \textbf{Recreational Aircraft:} Gliders and ultralights may transmit registration marks or local codes (e.g., \texttt{HGnnnn} for hang gliders in Australia).
+\end{itemize}
+
+\subsection{ADS-B Transmission Notes}
+\begin{itemize}
+    \item The callsign field is exactly 7 characters; shorter call signs are padded with spaces or underscores in the raw message.
+    \item Display applications (e.g., FlightRadar24, ADS-B Exchange) typically show the unpadded version.
+    \item The three types cover virtually all civil aircraft; military aircraft often use non‑ICAO call signs (e.g., \texttt{RCH} for Reach, \texttt{NAVY} followed by numbers) that may also appear in ADS-B.
+\end{itemize}
+
+\section{ATC Phraseology Observations}
+
+During the analysis of ATC communications, several patterns and conventions were identified that are crucial for correctly interpreting and matching spoken instructions to ADS-B data.
+
+\subsection{Call Sign Omission}
+Controllers often omit the airline designator for commercial flights. For example, they may say \textit{``7790''} instead of \textit{``VOI7790''} (Volotea). This means that a simple exact match on the full callsign is insufficient; a time‑windowed best‑match search must be performed, taking into account the flight number part only.
+
+\subsection{Heading Instructions}
+After the word \textit{``heading''}, controllers typically give a three‑digit number, spoken digit‑by‑digit (e.g., \textit{``three‑one‑two''} for 312°). If the heading has only two digits (e.g., 020°), they pronounce a leading zero: \textit{``zero‑two‑zero''}.
+
+\subsection{Aircraft Type and Wake Turbulence}
+Following the callsign, the controller often adds a qualifier about the aircraft type or wake turbulence category, such as \textit{``heavy''} (for large aircraft). While this information is not part of the callsign, it is useful for understanding traffic sequencing and potential wake turbulence separation.
+
+\subsection{``Roger'' and Readback}
+The term \textit{``Roger''} (or the single letter \textit{``R''}) simply means \textit{``received''}. It acknowledges receipt of a transmission but does not imply that the pilot will comply with the instruction. A proper readback is required for critical instructions (e.g., altitude, heading, runway).
+
+\subsection{Tower Handoffs}
+When a controller says \textit{``... tower''}, it is almost always followed by a frequency in MHz (e.g., \textit{``127.2''}), indicating the next frequency to contact.
+
+\subsection{Airline Designators in Speech}
+Spoken airline names (e.g., \textit{``Fedex''}) must be mapped to their three‑letter ICAO designator (\texttt{FDX}) for ADS‑B lookup. A correspondence table is available from the FAA \href{https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap3_section_1.html}{FAA Contractions Manual}.
+
+\subsection{Runway Designations}
+Runways are identified by a number that is approximately one‑tenth of the magnetic heading (rounded). For example, \textit{``Runway 3-0''} corresponds to a heading of 300°. The number is spoken as two separate digits.
+
+\subsection{Taxiway Naming}
+Taxiways are often denoted by a letter and optionally a number, e.g., \textit{``F-6''} refers to taxiway F6.
+
+\subsection{MITO}
+The term \textit{``MITO''} (Minimum Interval Take‑Off) is used to describe a departure technique that minimises spacing between successive take‑offs, often used in military or high‑density operations.
+
+\section{Transcription Errors and Model Limitations}
+
+The speech‑to‑text model used ( \href{https://pypi.org/project/faster-whisper/0.3.0/}{faster‑whisper, large‑v3} ) occasionally produces systematic errors that must be accounted for:
+
+\begin{itemize}
+    \item \textbf{Numeric substitutions:} Numbers may be mis‑recognised, e.g., \textit{``5-3-0-5-plus''} instead of \textit{``5-3-0-0''}.
+    \item \textbf{Aircraft type phrases:} The phrase \textit{``heavy burn 7-6-7''} may appear instead of \textit{``heavy Boeing 767''}.
+    \item \textbf{Missing or extra digits:} Fluctuations in audio quality or overlapping speech can cause digits to be omitted or hallucinated.
+\end{itemize}
+
+These errors highlight the need for robust post‑processing and fuzzy matching when linking transcribed commands to structured flight data.
+
+\section*{References}
+\begin{itemize}
+    \item FAA, \textit{Forming an N‑Number}, \url{https://www.faa.gov/licenses_certificates/aircraft_certification/aircraft_registry/forming_nnumber}
+    \item FAA, \textit{ATC Contractions Manual (3LTR Designators)}, \url{https://www.faa.gov/air_traffic/publications/atpubs/cnt_html/chap3_section_1.html}
+    \item \textit{faster‑whisper} (large‑v3 model), \url{https://pypi.org/project/faster-whisper/0.3.0/}
+\end{itemize}
+
+\end{document}
