@@ -50,6 +50,6 @@ scripts/random_script/data/temp/*
 #
 src/joint_embedding_dataset/audio_transcription/huggingface_token.json
 
-## But keep this specific file
+## But keep this specific directory
 #
-!data/others/flight_callsigns.csv
+!data/others/

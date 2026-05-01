@@ -1,381 +1,447 @@
-# CITRIS ATC Voice2Trajectory joint embedding (dataset preprocessing)
+# CITRIS ATC Voice2Trajectory — Dataset Preprocessing
 
-This repository is a useful tool that takes Audio ATC communication and ADS-B structured data points and preprocess them to be used as training data of a joint embedding Voice2Structured architecture.
+This repository preprocesses raw ATC audio recordings and ADS-B trajectory data into a paired multimodal dataset ready to train a joint embedding (Voice2Trajectory) architecture.
 
-Inputs are ATC communication audio files and ADS-B structured data points (latitude, longitude, altitude, speed, heading, etc.) synchronized in time that have been recorded thanks to this other repository: [CITRIS-llm-for-atc-dataset](https://github.com/LouisBrusset/CITRIS-llm-for-atc-dataset/tree/main)
+**Inputs**: MP3 audio files from ATC radio feeds + ADS-B CSV files (latitude, longitude, altitude, speed, heading…), both timestamped and collected synchronously by the companion data collection repo [CITRIS-llm-for-atc-dataset](https://github.com/LouisBrusset/CITRIS-llm-for-atc-dataset).
 
-Outputs are preprocessed Audio waveforms and corresponding structured data points tensors ready to be used as training data for a joint embedding architecture.
+**Outputs**: Sharded HDF5 files containing pairs of (audio waveform clip, ADS-B trajectory window) ready for joint embedding training.
 
-This dataset will be useful in the long term work about vision language models (VLMs) for ATC applications as part of the [CITRIS](https://citris-uc.org/) Lab at UC Berkeley.
+This work is part of the [CITRIS](https://citris-uc.org/) Lab at UC Berkeley.
 
+The technical report is available at [`reports/pipeline/report.pdf`](reports/pipeline/report.pdf).
 
 
 ## Table of Contents
 
-1. [Table of Contents](#-table-of-contents)
-2. [Installation](#-installation)
-3. [Users Guide](#-users-guide)
-4. [How does it work?](#-how-does-it-work)
-5. [How to stop it?](#-how-to-stop-it)
-6. [File Structure](#-file-structure)
-7  [Particularly: Audio demultiplexing](#-particularly-audio-demultiplexing)
-   - [Prerequisites](#-prerequisites)
-   - [Installation & Setup](#-installation--setup)
-   - [Record Different Frequencies](#-record-different-frequencies)
-   - ["FileNotFoundError" related to FFmpeg](#-filenotfounderror-related-to-ffmpeg)
-   - [Notes](#-notes)
-9. [Particularly: Audio transcription](#-particularly-audio-transcription)
-10. [Particularly: ADS-B filtering](#-particularly-ads-b-filtering)
-11. [Particularly: Grammar Analysis](#-particularly-grammar-analysis)
+1. [Pipeline overview](#pipeline-overview)
+2. [Installation](#installation)
+3. [Step 1 — Data collection](#step-1--data-collection-separate-repo)
+4. [Step 2 — Audio transcription](#step-2--audio-transcription)
+5. [Step 3 — ADS-B filtering](#step-3--ads-b-filtering)
+6. [Step 4 — Multimodal linking](#step-4--multimodal-linking-flight--transcription)
+7. [Step 5 — Joint dataset assembly](#step-5--joint-dataset-assembly-hdf5)
+8. [Notebooks](#notebooks)
+9. [Scripts](#scripts)
+10. [File structure](#file-structure)
+
+
+## Pipeline overview
+
+```
+[CITRIS-llm-for-atc-dataset repo]
+        │
+        ├── MP3 audio files (15-min chunks, timestamped via ID3 metadata)
+        └── ADS-B CSV files (30s resolution, UTC timestamps)
+                │
+                ▼
+  ┌─────────────────────────────────┐
+  │  Step 2: Audio Transcription    │
+  │  faster-whisper large-v3        │
+  │  → SRT files with UTC stamps    │
+  └────────────────┬────────────────┘
+                   │
+  ┌────────────────▼────────────────┐
+  │  Step 3: ADS-B Filtering        │
+  │  load CSVs, extract trajectories│
+  │  → per-flight 14-point windows  │
+  └────────────────┬────────────────┘
+                   │
+  ┌────────────────▼────────────────┐
+  │  Step 4: Multimodal Linking     │
+  │  match callsigns in SRT to      │
+  │  ADS-B flights by timestamp     │
+  │  → JSON match files             │
+  └────────────────┬────────────────┘
+                   │
+  ┌────────────────▼────────────────┐
+  │  Step 5: Joint Dataset Assembly │
+  │  extract audio clips + traj.    │
+  │  windows aligned per match      │
+  │  → sharded HDF5 files           │
+  └─────────────────────────────────┘
+```
+
+Each step is configured via a dedicated `*_config.py` file — see the relevant section below.
 
 
 ## Installation
 
-This section is focused on the audio transcription pipeline and its dependencies.
+**Prerequisites**: Python 3.12 (strict — required by torch/torchaudio CUDA wheels), FFmpeg, Visual Studio Build Tools 2022 (Windows).
 
-1. Clone the repository:
+### 1. Visual Studio Build Tools (Windows only)
+
+Download from [https://visualstudio.microsoft.com/visual-cpp-build-tools/](https://visualstudio.microsoft.com/visual-cpp-build-tools/), select the **"Desktop development with C++"** workload, and check:
+- MSVC v143 (Visual C++ 14.x)
+- Windows 10/11 SDK
+
+Restart after installation.
+
+### 2. FFmpeg
+
+Download from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) (`ffmpeg-git-full.7z`), extract to `C:\Program Files\ffmpeg`, and add `C:\Program Files\ffmpeg\bin` to your system PATH.
+
+Verify with:
+```bash
+ffmpeg -version
+```
+
+### 3. Clone & install dependencies
 
 ```bash
 git clone https://github.com/LouisBrusset/CITRIS-joint-embedding-dataset-preprocessing.git
 cd CITRIS-joint-embedding-dataset-preprocessing
 ```
 
-2. Install Visual Studio Tools 2026 (Windows, required for some audio/ML packages):
-
-- Download Visual Studio Build Tools: [https://visualstudio.microsoft.com/visual-cpp-build-tools/](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
-- Run the installer, select the "Desktop development with C++" workload.
-- In the workload details, ensure these two options are checked:
-   - MSVC v142/v143 (Visual C++ 14.x build tools)
-   - Windows 10/11 SDK
-- Install the selected components (large download)
-- Then, restart Windows.
-
-3. Create and activate a virtual environment (recommended):
-
-```powershell
-# Using venv
-python -m venv .venv
-.venv\Scripts\Activate.ps1   # PowerShell
-
-# Or, if you prefer uv (pipx/uv):
-python -m pip install --user pipx; python -m pipx ensurepath
+Using [uv](https://github.com/astral-sh/uv) (recommended):
+```bash
 pipx install uv
 uv venv --python 3.12
-```
-
-4. Install project dependencies (transcription pipeline):
-
-```bash
+source .venv/bin/activate      # Linux/Mac
+.venv\Scripts\Activate.ps1     # Windows PowerShell
 uv pip install -e .
 ```
 
-5. If you get a `ModuleNotFoundError: No module named 'pkg_resources'`:
+### 4. HuggingFace token
+
+The transcription pipeline uses pyannote models that require a HuggingFace token. Create a file at:
+```
+src/joint_embedding_dataset/audio_transcription/huggingface_token.json
+```
+with:
+```json
+{ "token": "hf_your_token_here" }
+```
+Get your token at [https://huggingface.co/settings/tokens](https://huggingface.co/settings/tokens).
+
+### Troubleshooting: `No module named 'pkg_resources'`
 
 ```powershell
-# Ensure pip exists in the venv
 python -m ensurepip --upgrade
-
-# Reinstall setuptools to restore pkg_resources
 python -m pip install -U "setuptools<70"
 ```
 
-Note: the project uses `pyproject.toml` for dependency configuration.
+This restores `pkg_resources` required by `torchmetrics` (pulled in by `pyannote.audio`).
 
 
-## Users Guide
+## Step 1 — Data Collection (separate repo)
 
-### Run the collectors
-- All entry scripts are in the `scripts/` folder. The main orchestrator is `scripts/main.py` and runs METAR, ADS-B, and audio collectors together.
-- From the repository root, after activating your virtual environment, run:
+Raw data (audio + ADS-B) is collected by a separate repository: [CITRIS-llm-for-atc-dataset](https://github.com/LouisBrusset/CITRIS-llm-for-atc-dataset).
 
+Clone and run that repo first. It launches three parallel collectors:
+- **Audio**: records 15-min MP3 chunks from LiveATC.net streams; timestamps are stored in MP3 ID3 metadata
+- **ADS-B**: polls the OpenSky Network API every 30 s, saves CSV snapshots with UTC timestamps
+- **METAR**: fetches weather observations every 15 min (not used in the preprocessing pipeline)
+
+Once collection is done, note where the data was saved and update the `INPUT_DIR` (and related path parameters) in each step's config file accordingly — they currently point to the paths used during the initial dataset build (`D:/dataset_joint_voice_trajectory_v1/…`) and will need to be changed to wherever your data lives.
+
+| Config file | Parameters to update |
+|---|---|
+| `audio_transcription/transcript0_config.py` | `INPUT_DIR`, `OUTPUT_DIR` |
+| `ads_b_filtering/ads_b_config.py` | `INPUT_DIR`, `OUTPUT_DIR` |
+| `multimodal_linking/srt_config.py` | `TOWER_NAME`, `INPUT_DIR`, `LINKING_OUTPUT_DIR` |
+| `save_joint_dataset/joint_config.py` | `TOWER_NAME`, `DATAVOICE_DIR`, `DATATRAJECTORY_DIR`, `INPUT_DIR`, `OUTPUT_DIR` |
+
+Supported feeds (Bay Area airports):
+
+| Feed name (`TOWER_NAME`) | Frequencies | PLS URL |
+|---|---|---|
+| `koak_del_gnd_twr` | 118.30 / 121.10 / 121.90 / 121.75 / 127.20 | `https://www.liveatc.net/play/koak.pls` |
+| `koak_norcal_app` | 124.40 / 125.35 | `https://www.liveatc.net/play/koak_app.pls` |
+| `ksfo_koak_norcal_dep` | 120.90 / 127.00 / 127.975 / 135.65 | `https://www.liveatc.net/play/koak_dep.pls` |
+| `knuq_gnd_twr` | 119.55 / 121.65 | `https://www.liveatc.net/play/knuq.pls` |
+| `ksfo_del_gnd_alt__twr_alt__2` | 118.20 / 124.25 / 128.65 | `https://www.liveatc.net/play/ksfo_gnd2.pls` |
+| `ksfo_norcal_app2_l` | 135.65 / 120.35 | `https://www.liveatc.net/play/ksfo_app2_l.pls` |
+| `ksjc_del_gnd` | 118.00 / 121.70 | `https://www.liveatc.net/play/ksjc_del_gnd.pls` |
+| `ksjc_twr2` | 120.70 / 124.00 | `https://www.liveatc.net/play/ksjc_twr2.pls` |
+
+**Legal note**: recordings are for personal research use only. See [LiveATC Terms of Use](https://www.liveatc.net/legal/).
+
+
+## Step 2 — Audio Transcription
+
+**Module**: `src/joint_embedding_dataset/audio_transcription/`
+
+**Entry point**: `transcript6_srt_generator.py` (orchestrates everything; uses `transcript5_audio_transcriptor.py` internally).
+
+**What it does**: Iterates over MP3 audio files, transcribes each with Whisper, and writes a single merged SRT file with absolute UTC timestamps (derived from MP3 ID3 metadata). The SRT file is later consumed by the linking step.
+
+**Run**:
 ```bash
-cd CITRIS-llm-for-atc-dataset
-source .venv/bin/activate   # Linux/Mac/Bash
-.venv\Scripts\Activate.ps1  # Windows PowerShell
-.venv\Scripts\activate      # Windows CMD
+uv run src/joint_embedding_dataset/audio_transcription/transcript6_srt_generator.py
+```
+Or the sequential fallback (slower, no parallelism):
+```bash
+uv run src/joint_embedding_dataset/audio_transcription/transcript6_srt_generator_non_parallel.py
 ```
 
+### Config: `transcript0_config.py`
+
+| Parameter | Default | Description |
+|---|---|---|
+| `TOWER_NAME` | `"koak_del_gnd_twr"` | Identifier for the radio feed being processed. Used in output filenames. |
+| `INPUT_DIR` | `D:/dataset_joint_voice_trajectory_v1/{TOWER_NAME}/` | Directory containing the MP3 audio files to transcribe. |
+| `OUTPUT_DIR` | `D:/dataset_joint_voice_trajectory_v1/transcriptions/` | Where SRT output files are written. |
+| `SAVE_INTERMEDIATE` | `False` | If `True`, saves intermediate per-segment JSON files to `TEMP_DIR` for debugging. |
+| `DENOISE` | `True` | Enable audio denoising before transcription. |
+| `DENOISE_METHOD` | `"spectral"` | Denoising algorithm: `"spectral"` (fast, spectral subtraction), `"demucs"` (slower, neural), or `"none"`. |
+| `WHISPER_MODEL` | `"large-v3"` | Whisper model size. Options: `"small"`, `"medium"`, `"large-v2"`, `"large-v3"`. Larger = better accuracy, slower. |
+| `SOURCE_LANGUAGE` | `"en"` | Language hint passed to Whisper. |
+| `INITIAL_PROMPT` | ATC terms string | Seed text given to Whisper to bias it toward ATC vocabulary (callsigns, runway, heading…). |
+| `RESUME` | `True` | Skip MP3 files already transcribed (JSON in `TEMP_DIR`). Set to `False` to force full re-transcription. |
+| `ATC_VAD_PARAMS` | see below | Silero VAD parameters tuned for ATC audio. |
+
+**VAD parameters** (`ATC_VAD_PARAMS`):
+
+| Key | Value | Description |
+|---|---|---|
+| `threshold` | `0.3` | Speech probability threshold (lower = more aggressive speech detection). ATC has a lot of background noise, so 0.3 is more permissive than the default 0.5. |
+| `min_speech_duration_ms` | `50` | Minimum length for a detected speech segment (ms). Short to catch brief callsigns. |
+| `max_speech_duration_s` | `30` | Maximum segment length before forced split. |
+| `min_silence_duration_ms` | `300` | Minimum silence gap between two speech segments. |
+| `speech_pad_ms` | `800` | Padding added around detected speech to avoid clipping. |
+
+**Device selection**: The config auto-detects CUDA → DirectML → CPU. To force a device, set `DEVICE = get_available_device(force_device="cpu")` (or `"cuda"`, `"dml"`).
+
+**Model notes**:
+- `large-v3` is the default and gives best accuracy for callsign recognition.
+- The ATC fine-tuned variant (`jacktol/whisper-medium.en-fine-tuned-for-ATC-faster-whisper`) was tested but performed **worse** on numbers and callsigns — not recommended.
+- Models are cached under `models/huggingface/` and `models/whisper/` automatically.
+
+> **Note on unused modules**: The files `transcript1_audio_processor.py`, `transcript2_audio_denoiser.py`, `transcript3_overlap_detector.py`, and `transcript4_source_separator.py` exist in the codebase (audio loading, denoising, overlap detection via pyannote, source separation via ConvTasNet) but are **not used** in the active pipeline. The transcription is handled end-to-end by `transcript5_audio_transcriptor.py` with built-in VAD. These modules were earlier-stage experiments.
+
+
+## Step 3 — ADS-B Filtering
+
+**Module**: `src/joint_embedding_dataset/ads_b_filtering/`
+
+**Entry point**: `prediction_dataset_building.py`
+
+**What it does**: Loads raw ADS-B CSVs (one per 30s collection interval), groups them by callsign/ICAO to reconstruct individual flight tracks, applies coordinate transforms, and extracts fixed-length trajectory windows (14 points per window).
+
+**Run**:
 ```bash
-cd scripts
-uv run main.py
+uv run src/joint_embedding_dataset/ads_b_filtering/prediction_dataset_building.py
 ```
 
-- The launcher asks whether to delete existing data in `results/parallel_recording` before starting.
-- You can run other helpers in `scripts/` the same way: `uv run scripts/<script_directory>/<other_script>.py`.
+### Config: `ads_b_config.py`
+
+| Parameter | Default | Description |
+|---|---|---|
+| `INPUT_DIR` | `D:/dataset_joint_voice_trajectory_test/ads_b_3_22_2026` | Directory containing raw ADS-B CSV files. |
+| `OUTPUT_DIR` | `results/filtered_trajectory/` | Where processed trajectory data is saved. |
+| `SAVE_INTERMEDIATE` | `True` | Save intermediate per-flight DataFrames to `TEMP_DIR` for debugging. |
+| `SPEED_IN_CARTESIAN` | `True` | Convert speed + heading into Cartesian velocity components `(vx, vy, vz)`. |
+| `POS_IN_CARTESIAN` | `True` | Convert `(latitude, longitude)` to ECEF Cartesian coordinates `(x, y, z)`. |
+
+**Output trajectory features** (when both Cartesian options are enabled): `[timestamp, x, y, z, vx, vy, vz]` → 7 features per point, 14 points per window.
 
 
+## Step 4 — Multimodal Linking (flight ↔ transcription)
 
-## How does it work?
-The main script `scripts/main.py` orchestrates the data collection process:
+**Module**: `src/joint_embedding_dataset/multimodal_linking/`
 
-1. **METAR Collector**: Fetches METAR data for specified airports using the aviationweather.gov API and saves it as JSON files.
+**Entry point**: `link_flight_to_transcription.py`
 
-   METAR data are sampled every 15 minutes (900 seconds) and stop with the program.
+**What it does**: For each known ADS-B flight (identified by callsign + time range), searches the SRT transcription file for matching callsign mentions within a time window. Uses phonetic alphabet normalization (`Alpha` → `A`, etc.) and airline telephony code mappings (`"United" → "UAL"`) to handle the many ways callsigns appear in speech. Outputs a JSON file of confirmed matches.
 
-2. **ADS-B Collector**: Uses the OpenSky Network API to collect real-time aircraft trajectory data and saves it as CSV files.
+This is an **ADS-B-first** approach: it starts from known flights and searches transcriptions, rather than the reverse. The file `link_transcription_to_flight.py` implements the reverse approach but is not the one used in the final pipeline.
 
-   ADS-B data are sampled every 30 seconds and stop with the program.
+**Run**:
+```bash
+uv run src/joint_embedding_dataset/multimodal_linking/link_flight_to_transcription.py
+```
 
-3. **Audio Stream Recorder**: Records live ATC audio streams from LiveATC.net for specified frequencies and saves them as MP3 files.
+### Config: `srt_config.py`
 
-   Each audio stream is recorded for a duration of 10 minutes (600 seconds) before stopping. Then, a new recording starts.
+| Parameter | Default | Description |
+|---|---|---|
+| `TOWER_NAME` | `None` (set to a feed name) | Which radio feed to process. Must match the SRT filename and the ADS-B data. Set to one of the commented options: `"koak_del_gnd_twr"`, `"knuq_gnd_twr"`, `"ksjc_twr2"`, etc. |
+| `INPUT_DIR` | `D:/dataset_joint_voice_trajectory_v1/transcriptions/` | Directory containing the SRT transcription files. |
+| `LINKING_OUTPUT_DIR` | `D:/…/transcript_callsign_detections/{TOWER_NAME}` | Where the JSON match files are written. |
+| `SEARCH_WINDOW_BEFORE_START_MINUTES` | `1` | Minutes before the ADS-B flight start to begin searching for callsign mentions. |
+| `SEARCH_WINDOW_AFTER_END_MINUTES` | `1` | Minutes after the ADS-B flight end to stop searching. |
+| `ENABLE_CONSECUTIVE_PAIR_SEARCH` | `True` | Also search across consecutive SRT subtitle pairs (handles callsigns split across subtitle boundaries). |
+| `MIN_SUFFIX_CHARS_FOR_PARTIAL` | `3` | Minimum characters required for a partial suffix match (e.g., last 3 chars of a callsign number). |
+| `MAX_SUFFIX_CHARS_FOR_PARTIAL` | `5` | Maximum characters considered for partial suffix matching. |
 
-All collected data is organized in the `results/parallel_recording/` directory with subfolders for METAR, ADS-B, and audio recordings.
+**Vocabulary mapping files** (`multimodal_linking/vocabulary_mapping/`):
+- `telephony_to_3ltr.json` — maps airline telephony names ("United", "Delta"…) to ICAO 3-letter codes ("UAL", "DAL"…)
+- `3ltr_to_telephony.json` — reverse mapping
+- `phonetic_to_alphanumeric.json` — maps NATO phonetic words ("Alpha", "Bravo"…) to letters/digits
+
+**Flight callsign reference file** (`data/others/flight_callsigns.csv`):
+Pre-extracted table of all known flights (columns: `icao24, callsign, timestamp_start, timestamp_end`), built once by `scripts/random_script/extract_flights_callsigns_parallel.py` from the raw ADS-B snapshots. The linking step reads this file to iterate over known flights and search for matching callsign mentions in the SRT transcriptions. This file is versioned in the repository so the linking step can run without re-running the extraction scripts.
 
 
-## How to stop it?
-There are 2 ways to stop the data collection process:
+## Step 5 — Joint Dataset Assembly (HDF5)
 
-1. **Keyboard Interrupt**: If you are running the `main.py` script in a terminal, you can stop it by pressing `Ctrl + C`. This will raise a KeyboardInterrupt exception, and the script will terminate imediately.
+**Module**: `src/joint_embedding_dataset/save_joint_dataset/`
 
-   If you do so, partial data may be saved, but some files may be incomplete.
+**Entry point**: `joint_voices_and_trajectories.py`
 
-2. **Graceful Shutdown**: If you are running the `main.py` script in a terminal, you can gracefully stop it by pressing `q` and then `Enter`. The script will finish the current data collection cycle and then terminate.
+**What it does**: For each confirmed flight-transcription match (from Step 4), extracts the corresponding audio clip from the MP3 files and retrieves the ADS-B trajectory window centered on that utterance. Saves everything into sharded HDF5 files.
 
-   This method ensures that all data is properly saved and files are complete. However, it may take a bit longer to stop the script compared to a keyboard interrupt (less than 10 minutes due to audio file durations + transcription queue ending).
+**Run**:
+```bash
+uv run src/joint_embedding_dataset/save_joint_dataset/joint_voices_and_trajectories.py
+```
+
+### Config: `joint_config.py`
+
+| Parameter | Default | Description |
+|---|---|---|
+| `TOWER_NAME` | `"ksjc_twr2"` | Which feed to process. Choose from the commented options above. |
+| `DATAVOICE_DIR` | `D:/dataset_joint_voice_trajectory_v1/{TOWER_NAME}` | Directory with the original MP3 audio files. |
+| `DATATRAJECTORY_DIR` | `D:/dataset_joint_voice_trajectory_v1/adsb` | Directory with raw ADS-B CSVs. |
+| `INPUT_DIR` | `D:/…/transcript_callsign_detections/{TOWER_NAME}` | JSON match files from Step 4. |
+| `OUTPUT_DIR` | `D:/joint_dataset_voice_traj_v2/{TOWER_NAME}` | Where HDF5 output shards are written. |
+| `SAVE_INTERMEDIATE` | `True` | Save per-sample debug info. |
+| `DATE_START` / `DATE_END` | `"2026-02-12T00:00:00"` / `"2026-02-13T00:00:00"` | Optional date filter — only samples whose timestamps fall in this range are processed. Set both to `None` to process everything. |
+
+**HDF5 output format** per shard (max ~16 min of audio per file):
+- `waveforms` — variable-length int16 arrays at 16 kHz mono
+- `trajectories` — float32 arrays of shape `(N, 14, 7)` — 14-point window, 7 features: `[timestamp, lat/x, lon/y, alt/z, velocity/vx, track/vy, vertical_rate/vz]`
+- `metadata` — JSON per sample (callsign, timestamps, source file…)
+
+**Trajectory window**: 9 points before + current point + 4 points after the utterance midpoint. Pulled from ADS-B data within ±15 min before / ±3 min after phrase start.
+
+
+## Notebooks
+
+Two notebooks are available under `notebooks/`:
+
+- **`visualization_communication_per_flights.ipynb`** — Explores the SRT transcriptions grouped by detected flights. Useful for inspecting linking quality and callsign detection.
+- **`visualization_joint_dataset.ipynb`** — Visualizes the final HDF5 dataset: plays audio clips and plots the corresponding ADS-B trajectory windows side by side.
+
+
+## Scripts
+
+The `scripts/` folder contains standalone utilities that don't belong to the main pipeline but were used to prepare or inspect data.
+
+### `scripts/random_script/` — Flight extraction utilities
+
+These scripts build the `flight_callsigns.csv` file consumed by the multimodal linking step. They read raw ADS-B CSV snapshots and reconstruct individual flight records with start/end timestamps. A new flight is detected when the ICAO24 or callsign changes, or when the gap between two consecutive ADS-B pings exceeds 1 hour.
+
+| Script | Description |
+|---|---|
+| `extract_flights_callsigns_.py` | Sequential version. Reads `flight_log-{i}.csv` files, outputs `data/flight_callsigns_2.csv` with columns `[icao24, callsign, timestamp_start, timestamp_end]`. |
+| `extract_flights_callsigns_parallel.py` | Parallelized version (ThreadPoolExecutor). Processes each CSV in parallel, deduplicates overlapping records across files, outputs final `data/flight_callsigns.csv`. Preferred for large datasets. |
+| `extract_unique_callsigns.py` | Extracts all unique callsigns from the flight logs to `data/unique_callsigns.txt`. |
+| `extract_telephonny_3ltr.py` | Web scraper against the FAA telephony table — regenerates the `telephony_to_3ltr.json` vocabulary mapping file used in the linking step. |
+
+### `scripts/` — Transcription variants for remote machines
+
+The main transcription pipeline (`transcript6_srt_generator.py`) was designed for local Windows use. For longer runs on Linux servers or Google Colab, standalone self-contained variants were written directly in `scripts/`:
+
+| Script | Platform | Key differences vs. main pipeline |
+|---|---|---|
+| `audio_to_transcription_1_tower_LINUX.py` | Linux | Hardcoded model cache at `/Data/mathurin.petit/models`. In-memory only — all results accumulate before a single final SRT write. No resume. |
+| `audio_to_transcription_1_tower_LINUX1.py` | Linux | Adds checkpoint/resume: saves a JSON snapshot of completed records next to the output SRT. Supports `--no-resume` to force a full restart. Min free VRAM default: 6 GB. |
+| `audio_to_transcription_1_tower_LINUX2.py` | Linux | Most production-ready Linux variant. Uses per-file temp JSON files (like the main pipeline) for granular recovery. Handles Ctrl+C cleanly. Writes SRT every 500 files. CLI: `--temp-dir`, `--num-workers`, `--min-free-vram-gb`, `--quiet`. |
+| `audio_to_transcription_1_tower_COLLAB.py` | Google Colab | Model cache on Google Drive (`/content/drive/MyDrive/models`). HF token read from Colab secrets. Otherwise equivalent to LINUX2. |
+
+All Linux/Colab variants share the same VAD parameters and Whisper model (`large-v3`) as the main pipeline.
+
+### `scripts/gpu_tests/` — GPU diagnostic scripts
+
+| Script | Description |
+|---|---|
+| `gpu_nvidia_test.py` | Reports NVIDIA GPU properties (memory, compute capability, SM count) and runs an `nvidia-smi` query for temperature, utilization, and power draw. Useful to verify CUDA is available before a long transcription run. |
+| `gpu_intel_test.py` | Equivalent diagnostic for Intel Arc GPUs via PyTorch DirectML. Runs a matrix multiplication benchmark and a small training loop to confirm the Intel GPU is usable. |
+
+### `scripts/transcription/` — Quick test scripts
+
+| Script | Description |
+|---|---|
+| `test_transcription.py` | Minimal integration test: transcribes a single hardcoded MP3 and prints the segments. Useful for sanity-checking after a fresh install. |
+| `print_callsigns.py` | Loads one ADS-B CSV and prints the unique callsigns — quick dataset inspection. |
 
 
 ## File Structure
 
 ```
-├── src/llm_for_atc_dataset/                     # Main package source code
-│   ├── global_scraping/                           # Parallel data collection orchestration
-│   │   └── parallel_recorder.py                      # Multi-threaded orchestrator for synchronized data collection
-│   │                                                  # Manages METAR, ADS-B, audio, and Whisper transcription threads
-│   ├── liveatc/                                   # LiveATC audio stream handling
-│   │   ├── frequencies_scraping.py                   # Airport frequency data acquisition and MP3 recording
-│   │   ├── mp3_open_metadata.py                      # MP3 ID3 metadata extraction (recording timestamps)
-│   │   │                                              # Critical for aligning audio with absolute UTC timestamps
-│   │   ├── mp3_whisper_srt.py                        # Audio transcription pipeline with Whisper integration
-│   │   │                                              # Supports GPU acceleration, multiple model sizes, ATC-optimized parameters
-│   │   └── __pycache__/
-│   ├── metar/                                     # METAR weather data collection
-│   │   ├── meteo_scraping.py                         # METAR API integration and JSON-based data fetching
-│   │   │                                              # Handles synchronous sampling with configurable intervals
-│   │   └── __pycache__/
-│   ├── opensky_network/                           # ADS-B aircraft trajectory data
-│   │   ├── kam_opensky_script.py                     # OpenSky API client for real-time aircraft tracking
-│   │   │                                              # Stores CSV data with UTC timestamps
-│   │   ├── other_analyze_routes.py                   # Flight route analysis and trajectory utilities
-│   │   ├── test_opensky_api.py                       # API testing and validation
-│   │   └── __pycache__/
-│   └── __init__.py                                # Package initialization with public API exports
+CITRIS-joint-embedding-dataset-preprocessing/
 │
-├── scripts/                                     # Entry points and standalone utilities
-│   ├── main.py                                    # Primary data collection orchestrator
-│   │                                              # Entry point for parallel METAR, ADS-B, and audio collection
-│   ├── liveatc/                                   # LiveATC streaming scripts
-│   │   └── scrap_liveatc_freq.py                     # Frequency scraping helper for testing individual streams
-│   ├── metar_weather/                             # METAR collection scripts
-│   │   └── scrap_metar.py                            # METAR fetching helper for testing weather data collection
-│   └── opensky/                                   # ADS-B collection scripts
-│       └── scrap_opensky_adsb.py                     # OpenSky data acquisition helper for testing flight tracking
+├── src/
+│   └── joint_embedding_dataset/          # Main Python package
+│       │
+│       ├── audio_transcription/          # Step 2: transcription pipeline
+│       │   ├── transcript0_config.py         # ← Config for this step
+│       │   ├── transcript0_utils.py          # Shared helpers (dirs, SRT formatting…)
+│       │   ├── transcript5_audio_transcriptor.py  # Whisper transcription (faster-whisper)
+│       │   ├── transcript6_srt_generator.py       # ← Entry point (parallel)
+│       │   └── transcript6_srt_generator_non_parallel.py  # Sequential fallback
+│       │
+│       ├── ads_b_filtering/              # Step 3: ADS-B processing
+│       │   ├── ads_b_config.py               # ← Config for this step
+│       │   ├── geometric_transformations.py  # lat/long & speed → Cartesian
+│       │   └── prediction_dataset_building.py # ← Entry point
+│       │
+│       ├── multimodal_linking/           # Step 4: flight ↔ transcription matching
+│       │   ├── srt_config.py                 # ← Config for this step
+│       │   ├── link_flight_to_transcription.py  # ← Entry point (ADS-B-first)
+│       │   ├── link_transcription_to_flight.py  # Alternative approach (not used)
+│       │   └── vocabulary_mapping/
+│       │       ├── telephony_to_3ltr.json       # Airline names → ICAO codes
+│       │       ├── 3ltr_to_telephony.json        # Reverse mapping
+│       │       └── phonetic_to_alphanumeric.json # NATO phonetic → alphanumeric
+│       │
+│       └── save_joint_dataset/           # Step 5: HDF5 dataset assembly
+│           ├── joint_config.py               # ← Config for this step
+│           └── joint_voices_and_trajectories.py  # ← Entry point
 │
-├── models/                                      # Pre-trained model storage
-│   ├── atc-whisper-medium/                        # Fine-tuned Whisper model for ATC audio (optional)
-│   │   ├── config.json                               # Model configuration
-│   │   ├── preprocessor_config.json                  # Audio preprocessing parameters
-│   │   └── vocabulary.json                           # Token vocabulary mapping
-│   └── models--Systran--faster-whisper-small/      # Cached Whisper model from HuggingFace Hub
-│       └── snapshots/                                # Model snapshots (downloaded automatically)
+├── src/tests/                            # Pytest test suites
+│   ├── test_audio_transcription/
+│   ├── test_ads_b_filtering/
+│   └── test_transcription_formating/
 │
-├── results/                                     # Collection outputs and analysis results
-│   ├── parallel_recording/                        # Synchronized multi-source recordings (main output)
-│   │   ├── adsb/                                     # ADS-B flight tracking data (CSV with UTC timestamps)
-│   │   ├── metar/                                    # METAR weather observations (JSON with UTC collection time)
-│   │   ├── koak_del_gnd_twr/                         # KOAK delivery/ground/tower audio (MP3 with metadata timestamps)
-│   │   ├── koak_norcal_app/                          # KOAK NORCAL approach audio (MP3 with metadata timestamps)
-│   │   ├── ksfo_koak_norcal_dep/                     # KSFO/KOAK NORCAL departure audio (MP3 with metadata timestamps)
-│   │   ├── knuq_gnd_twr/                             # KNUQ ground/tower audio (MP3 with metadata timestamps)
-│   │   ├── ksfo_del_gnd(alt)_twr(alt)_2/             # KSFO delivery/ground alt/tower alt 2 audio (MP3 with metadata timestamps)
-│   │   ├── ksfo_norcal_app2_l/                       # KSFO NORCAL approach 2 left audio (MP3 with metadata timestamps)
-│   │   ├── ksjc_del_gnd/                             # KSJC delivery/ground audio (MP3 with metadata timestamps)
-│   │   ├── ksjc_twr2/                                # KSJC tower 2 audio (MP3 with metadata timestamps)
-│   └── tests/                                       # Test data snapshots
+├── scripts/                              # Standalone utilities (not part of the main pipeline)
+│   ├── audio_to_transcription_1_tower_LINUX.py   # Transcription variant for Linux (in-memory)
+│   ├── audio_to_transcription_1_tower_LINUX1.py  # Linux variant with checkpoint/resume
+│   ├── audio_to_transcription_1_tower_LINUX2.py  # Linux variant with temp files + Ctrl+C handling
+│   ├── audio_to_transcription_1_tower_COLLAB.py  # Google Colab variant (Google Drive models)
+│   ├── random_script/                    # ADS-B flight extraction utilities
+│   │   ├── extract_flights_callsigns_.py         # Build flight_callsigns.csv (sequential)
+│   │   ├── extract_flights_callsigns_parallel.py # Build flight_callsigns.csv (parallel, preferred)
+│   │   ├── extract_unique_callsigns.py           # Dump unique callsigns from ADS-B logs
+│   │   └── extract_telephonny_3ltr.py            # Scrape FAA telephony→3LTR mapping
+│   ├── gpu_tests/                        # GPU diagnostic scripts
+│   │   ├── gpu_nvidia_test.py            # NVIDIA CUDA benchmark + nvidia-smi stats
+│   │   └── gpu_intel_test.py             # Intel Arc DirectML benchmark
+│   └── transcription/                    # Quick test/inspection scripts
+│       ├── test_transcription.py         # Transcribe one MP3 and print results
+│       └── print_callsigns.py            # Print unique callsigns from one ADS-B CSV
 │
-├── .venv/                                       # Python virtual environment (local)
-├── .git/                                        # Git version control
-├── .gitignore                                   # Git ignore rules
-├── LICENSE                                      # Repository license
-├── pyproject.toml                               # Python project configuration and dependencies
-├── README.md                                    # Project documentation (this file)
-└── uv.lock                                      # Dependency lock file (uv package manager)
+├── notebooks/                            # Jupyter exploration notebooks
+│   ├── visualization_communication_per_flights.ipynb
+│   └── visualization_joint_dataset.ipynb
+│
+├── reports/
+│   └── pipeline/
+│       ├── report.pdf                    # Technical pipeline report
+│       └── figures/                      # TikZ source diagrams
+│
+├── data/
+│   ├── raw_audio/                        # Raw MP3 input (or use external path in config)
+│   ├── raw_trajectory/                   # Raw ADS-B CSV input (or use external path)
+│   └── others/                           # Static reference files (versioned)
+│       └── flight_callsigns.csv          # Pre-extracted flight records used by the linking step
+│
+├── models/
+│   ├── atc-whisper-medium/               # Optional ATC fine-tuned Whisper variant
+│   └── huggingface/                      # Auto-cached HuggingFace models
+│
+├── results/                              # Pipeline intermediate outputs
+│   ├── parallel_recording/               # Raw synchronized recordings
+│   ├── filtered_trajectory/              # ADS-B filtered output (Step 3)
+│   ├── transcriptions/                   # SRT files (Step 2)
+│   ├── transcriptions_normalized/        # Normalized transcriptions
+│   ├── multimodal_linking/               # JSON match files (Step 4)
+│   └── linking/                          # Temp linking files
+│
+├── pyproject.toml                        # Dependencies & project metadata
+├── uv.lock                               # Locked dependency versions
+└── makefile                              # Test runner shortcuts
 ```
-
-
-## Particularly: Audio demultiplexing
-
-This Python script allows you to record live Air Traffic Control (ATC) audio streams from [LiveATC.net](https://www.liveatc.net). It automatically fetches the direct stream URL from a PLS file and records the audio to an MP3 file for a specified duration.
-
-### Prerequisites
-
-Before using this script, ensure you have the following:
-
-- **Python 3.7 or higher** installed on your system.
-- **FFmpeg**: This is essential because the pydub library uses it in the background to process audio files (especially non-WAV formats like MP3). The script has been configured to look for it at `C:\Program Files\ffmpeg\bin\`.
-- **An Internet connection** to access the LiveATC streams.
-
-### Installation & Setup
-
-Follow these steps to set up the required software and libraries.
-
-#### 1. Install FFmpeg
-
-The pydub library requires [FFmpeg](https://ffmpeg.org/download.html) to handle audio formats like MP3.
-
-##### For Windows (Step-by-Step):
-
-1. **Download**: Go to the FFmpeg download page and get the latest Windows build from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/). Choose the `ffmpeg-git-full.7z` version for the most complete set of features.
-
-2. **Extract**: Right-click the downloaded `.7z` file, use an archiver like 7-Zip, and choose "Extract here".
-
-3. **Move & Rename**: It is recommended to rename the extracted folder to `ffmpeg` and move it to the root of your C: drive for simplicity. The code assumes the path `C:\Program Files\ffmpeg`.
-
-4. **Add to System PATH**:
-   - Open "Edit the system environment variables" from the Windows Start menu.
-   - Click **Environment Variables...**.
-   - Under System variables, select `Path` and click **Edit**.
-   - Click **New** and add the path to the bin folder inside your FFmpeg directory (e.g., `C:\Program Files\ffmpeg\bin`).
-   - Click **OK** to confirm all dialogs.
-
-5. **Verify FFmpeg Installation**:
-   Open a new Command Prompt or PowerShell window and run the command below. If successful, you will see version information.
-
-```bash
-ffmpeg -version
-```
-
-#### 2. Install Python Libraries
-
-With Python installed, open your terminal or command prompt and install the required libraries using pip or uv:
-
-```bash
-uv venv
-.venv\Scripts\activate
-```
-
-```bash
-uv pip install -e .
-```
-
-### List of the frequencies to use
-
-#### Record Different Frequencies
-
-To record a different airport or frequency, you must modify the `pls_url` parameter inside the script's main block before running it.
-
-| Frequency/Feed | freq | pls_url Parameter |
-|---|---|---|
-| KOAK (Tower, Ground, Delivery) | 118.30 / 121.10 / 121.90 / 121.75 / 127.20 | `https://www.liveatc.net/play/koak.pls` |
-| NORCAL Approach (KOAK) | 124.40 / 125.35 | `https://www.liveatc.net/play/koak_app.pls` |
-| NORCAL Departure (KSFO/KOAK) | 120.90 / 127.00 / 127.975 / 135.65 | `https://www.liveatc.net/play/koak_dep.pls` |
-| KNUQ (Tower, Ground) | 119.55 / 121.65 | `https://www.liveatc.net/play/knuq.pls` |
-| KSFO (Delivery, Ground alt, Tower alt) | 118.20 / 124.25 / 128.65 | `https://www.liveatc.net/play/ksfo_gnd2.pls` |
-| KSFO NORCAL Approach 2 Left | 135.65 / 120.35 | `https://www.liveatc.net/play/ksfo_app2_l.pls` |
-| KSJC (Delivery, Ground) | 118.00 / 121.70 | `https://www.liveatc.net/play/ksjc_del_gnd.pls` |
-| KSJC Tower 2 | 120.70 / 124.00 | `https://www.liveatc.net/play/ksjc_twr2.pls` |
-
-Those links towards the PLS files can be found on:
-- [LiveATC.net KOAK Feed](https://www.liveatc.net/search/?icao=koak)
-- [LiveATC.net KNUQ Feed](https://www.liveatc.net/search/?icao=knuq)
-- [LiveATC.net KSFO Feed](https://www.liveatc.net/search/?icao=ksfo)
-- [LiveATC.net KSJC Feed](https://www.liveatc.net/search/?icao=ksjc)
-
-
-### "FileNotFoundError" related to FFmpeg
-
-The most likely cause is that the script cannot find your FFmpeg installation. Check the following:
-
-- **Verify PATH**: Ensure you added the correct FFmpeg bin folder path (e.g., `C:\Program Files\ffmpeg\bin`) to the system's Path variable and have restarted your terminal.
-
-- **Check Script Configuration**: At the top of `test_frequencies.py`, the script explicitly tells pydub where to find FFmpeg:
-
-```python
-AudioSegment.converter = r"C:\Program Files\ffmpeg\bin\ffmpeg.exe"
-AudioSegment.ffprobe = r"C:\Program Files\ffmpeg\bin\ffprobe.exe"
-```
-
-Make sure these paths match the actual location of `ffmpeg.exe` on your computer. If you installed FFmpeg elsewhere, update these two lines.
-
-### Notes
-
-**Legal & Ethical Use**: Use this tool responsibly. Recordings are for personal, educational, or research purposes only. Do not redistribute streams or use them for commercial purposes. Always comply with LiveATC.net's terms of service.
-
-The terms of use are available here: [LiveATC Terms of Use](https://www.liveatc.net/legal/).
-
-
-
-## Particularly: Audio transcription
-
-This section summarizes the audio transcription pipeline structure and the extra steps sometimes needed on Windows.
-
-### Code structure (transcription)
-
-The transcription pipeline is implemented in the `src/joint_embedding_dataset/audio_transcription/` folder:
-
-- `transcribe_atc.py`: main entry point that orchestrates the pipeline.
-- `transcript0_config.py`: global configuration (paths, model name, toggles).
-- `transcript0_utils.py`: shared helpers (temp folders, intermediate saves).
-- `transcript1_audio_processor.py`: audio loading, resampling, and slicing.
-- `transcript2_audio_denoiser.py`: optional denoising.
-- `transcript3_overlap_detector.py`: VAD and overlap detection (pyannote).
-- `transcript4_source_separator.py`: source separation for overlaps.
-- `transcript5_audio_transcriber.py`: Whisper (faster-whisper) transcription.
-- `transcript6_srt_generator.py`: SRT assembly and export.
-
-### Quick install notes (Windows)
-
-- Visual Studio Build Tools: [https://visualstudio.microsoft.com/visual-cpp-build-tools/](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
-   - Required checkboxes: MSVC v142/v143 (Visual C++ 14.x) and Windows 10/11 SDK.
-- If you see `No module named 'pkg_resources'`, run:
-
-```powershell
-python -m ensurepip --upgrade
-python -m pip install -U "setuptools<70"
-```
-
-This restores `pkg_resources` required by `torchmetrics` when importing `pyannote.audio`.
-
-
-
-
-
-
-## Particularly: ADS-B Filtering
-
-
-
-
-
-
-## Particularly: Grammar Analysis
-
-This module leverages OpenAI's Whisper model to transcribe ATC audio streams with ATC-specific optimizations. The transcription pipeline includes GPU acceleration support, multiple model size options, and generates SRT files with absolute UTC timestamps aligned to MP3 metadata.
-
-### Model Selection & Sources
-
-The project uses the **Whisper-small** model by default because it provides an optimal balance between speed and accuracy for ATC audio, despite being smaller and faster than larger variants. This is particularly suited for noisy air traffic control environments.
-
-**Key Resources:**
-
-- **OpenAI Whisper**: The foundational speech-to-text model  
-  GitHub: https://github.com/openai/whisper  
-  HuggingFace: https://huggingface.co/openai/whisper-small
-
-- **Faster-Whisper**: Optimized inference implementation using CTransformers  
-  GitHub: https://github.com/guillaumekln/faster-whisper  
-  This is used in the codebase for improved performance and manage the downloading/usage of Whisper models.
-
-- **ATC Fine-tuned Variant** (optional):  
-  HuggingFace: https://huggingface.co/jacktol/whisper-medium.en-fine-tuned-for-ATC-faster-whisper  
-  A community-contributed model specifically fine-tuned for air traffic control communications. It unfortuntately requires more computational resources and shows worse performance on our tests compared to the base small model (expecially about numbers and call signs).
-
-- **Medium Model Option**:  
-  HuggingFace: https://huggingface.co/openai/whisper-medium  
-  Available for improved accuracy if resources allow
-
-- **Large Model Option**:  
-  HuggingFace: https://huggingface.co/openai/whisper-large-v3  
-  Available for highest accuracy if computational resources permit
 
 
