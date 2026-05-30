@@ -24,7 +24,7 @@ import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -46,6 +46,77 @@ logging.basicConfig(
     datefmt="%H:%M:%S",
 )
 log = logging.getLogger(__name__)
+
+
+# ─── Utterance classification (minimal heuristics) ───────────────────────────
+
+
+def classify_utterance_type(text: str) -> str:
+    """Coarse classify ATC transcript text.
+
+    Categories are intentionally broad to support alignment choices:
+      - instruction
+      - readback
+      - frequency_change
+      - info
+      - other
+
+    This is a lightweight heuristic (keyword-based), not a full NLP model.
+    """
+    if not text:
+        return "other"
+
+    t = " ".join(text.upper().strip().split())
+
+    # Frequency changes are common and usually not directly predictive of motion.
+    if any(k in t for k in ("CONTACT ", "MONITOR ", "SWITCH ", "ON ", "FREQUENCY")) and any(
+        k in t for k in ("TOWER", "GROUND", "DEPARTURE", "APPROACH", "CENTER", "UNICOM", "RADIO")
+    ):
+        return "frequency_change"
+
+    # Acknowledgements/readbacks.
+    if any(k in t for k in ("ROGER", "WILCO", "AFFIRM", "NEGATIVE", "SAY AGAIN", "STANDBY", "COPY")):
+        return "readback"
+
+    # Actionable control instructions / clearances.
+    instruction_keywords = (
+        "TURN ", "HEADING", "CLIMB", "DESCEND", "MAINTAIN", "ALTITUDE", "SPEED", "REDUCE", "INCREASE",
+        "CLEARED", "CLEARANCE", "HOLD SHORT", "LINE UP", "WAIT", "TAXI", "BACK TAXI", "CROSS ",
+        "FOLLOW", "GO AROUND", "JOIN ", "PROCEED", "DIRECT", "VECTOR",
+    )
+    if any(k in t for k in instruction_keywords):
+        return "instruction"
+
+    # Informational phrases that often don't map to immediate maneuver.
+    info_keywords = (
+        "WIND", "ALTIMETER", "QNH", "TRAFFIC", "RADAR CONTACT", "ADVISE", "REPORT", "FIELD IN SIGHT",
+        "RUNWAY", "VISIBILITY", "CEILING",
+    )
+    if any(k in t for k in info_keywords):
+        return "info"
+
+    return "other"
+
+
+def _trajectory_offset_seconds_for_type(utterance_type: str) -> float:
+    ut = utterance_type.lower().strip()
+    if ut == "instruction":
+        return float(getattr(config, "TRAJ_OFFSET_S_INSTRUCTION", 0.0))
+    if ut == "readback":
+        return float(getattr(config, "TRAJ_OFFSET_S_READBACK", 0.0))
+    if ut == "frequency_change":
+        return float(getattr(config, "TRAJ_OFFSET_S_FREQUENCY_CHANGE", 0.0))
+    if ut == "info":
+        return float(getattr(config, "TRAJ_OFFSET_S_INFO", 0.0))
+    return float(getattr(config, "TRAJ_OFFSET_S_OTHER", 0.0))
+
+
+def _select_anchor_dt(phrase_start: datetime, phrase_end: datetime) -> tuple[str, datetime]:
+    """Return (anchor_basis, anchor_dt) based on config. Defaults to phrase_start."""
+    basis = str(getattr(config, "UTTERANCE_ANCHOR", "start")).lower().strip()
+    if basis == "end":
+        return "end", phrase_end
+    return "start", phrase_start
 
 # ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -272,6 +343,10 @@ def build_metadata(
     traj_df: pd.DataFrame,
     sample_idx: int,
     phrase_start: datetime,
+    traj_anchor_dt: datetime,
+    traj_offset_s: float,
+    utterance_type: str,
+    utterance_anchor_basis: str,
     audio_n_samples: int,
     shard_idx: int,
     pos_in_shard: int,
@@ -280,8 +355,8 @@ def build_metadata(
     phrase_duration_s = (phrase_end_dt - phrase_start).total_seconds()
     time_of_day_utc_h = phrase_start.hour + phrase_start.minute / 60.0 + phrase_start.second / 3600.0
 
-    # Trajectory point closest to phrase_start
-    center_pos = int((traj_df["time_position"] - phrase_start.timestamp()).abs().idxmin())
+    # Trajectory point closest to chosen anchor (which may be shifted).
+    center_pos = int((traj_df["time_position"] - traj_anchor_dt.timestamp()).abs().idxmin())
     center_row = traj_df.iloc[center_pos]
 
     traj_meta: dict = {
@@ -307,6 +382,10 @@ def build_metadata(
         "detected_callsign": match["detected_callsign"],
         "phrase_start": match["phrase_start"],
         "phrase_end": match["phrase_end"],
+        "utterance_type": utterance_type,
+        "utterance_anchor_basis": utterance_anchor_basis,
+        "traj_offset_s": traj_offset_s,
+        "traj_anchor_dt": traj_anchor_dt.isoformat(),
         "phrase_duration_s": phrase_duration_s,
         "time_of_day_utc_h": time_of_day_utc_h,
         "transcription_text": match["transcription_text"],
@@ -314,9 +393,14 @@ def build_metadata(
         "recording_start": recording_start.isoformat() if recording_start else None,
         "audio_sample_rate": AUDIO_SAMPLE_RATE,
         "audio_n_samples": audio_n_samples,
+        # Backward-compat fields (historically tied to phrase); now tied to traj anchor.
         "lat_at_phrase": float(center_row["latitude"]),
         "lon_at_phrase": float(center_row["longitude"]),
         "alt_at_phrase": float(center_row["geo_altitude"]),
+        # Explicit fields to avoid ambiguity.
+        "lat_at_traj_anchor": float(center_row["latitude"]),
+        "lon_at_traj_anchor": float(center_row["longitude"]),
+        "alt_at_traj_anchor": float(center_row["geo_altitude"]),
         "trajectory": traj_meta,
     }
 
@@ -409,6 +493,12 @@ def process_single_match(
     phrase_start = datetime.fromisoformat(match["phrase_start"])
     phrase_end = datetime.fromisoformat(match["phrase_end"])
 
+    transcription_text = str(match.get("transcription_text", ""))
+    utterance_type = classify_utterance_type(transcription_text)
+    utterance_anchor_basis, base_anchor_dt = _select_anchor_dt(phrase_start, phrase_end)
+    traj_offset_s = _trajectory_offset_seconds_for_type(utterance_type)
+    traj_anchor_dt = base_anchor_dt + timedelta(seconds=traj_offset_s)
+
     audio_info = find_audio_file(phrase_start, audio_index)
     if audio_info is None:
         log.warning(f"[{sample_idx:08d}] No audio file for {phrase_start.isoformat()}")
@@ -416,7 +506,7 @@ def process_single_match(
     traj_df = load_trajectory(
         icao24=icao24,
         callsign=callsign,
-        phrase_dt=phrase_start,
+        phrase_dt=traj_anchor_dt,
         csv_time_index=csv_time_index,
     )
     if traj_df is None or len(traj_df) < N_TRAJ_TOTAL:
@@ -443,6 +533,10 @@ def process_single_match(
         traj_df=traj_df,
         sample_idx=sample_idx,
         phrase_start=phrase_start,
+        traj_anchor_dt=traj_anchor_dt,
+        traj_offset_s=traj_offset_s,
+        utterance_type=utterance_type,
+        utterance_anchor_basis=utterance_anchor_basis,
         audio_n_samples=len(waveform),
         shard_idx=shard_idx,
         pos_in_shard=pos_in_shard,

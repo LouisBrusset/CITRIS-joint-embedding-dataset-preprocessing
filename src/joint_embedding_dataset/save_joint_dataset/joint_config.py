@@ -33,5 +33,19 @@ class Config:
     DATE_START = "2026-02-12T00:00:00"
     DATE_END = "2026-02-13T00:00:00"
 
+    # --- Joint audio↔trajectory alignment ---
+    # How to anchor the utterance timestamp before applying any offset:
+    # - "start": use phrase_start
+    # - "end":   use phrase_end (often better for instruction→execution alignment)
+    UTTERANCE_ANCHOR: str = "start"
+
+    # Trajectory time shift applied after anchoring, in seconds.
+    # Defaults are all 0.0 to preserve legacy behavior.
+    TRAJ_OFFSET_S_INSTRUCTION: float = 0.0
+    TRAJ_OFFSET_S_READBACK: float = 0.0
+    TRAJ_OFFSET_S_FREQUENCY_CHANGE: float = 0.0
+    TRAJ_OFFSET_S_INFO: float = 0.0
+    TRAJ_OFFSET_S_OTHER: float = 0.0
+
 
 config = Config()
