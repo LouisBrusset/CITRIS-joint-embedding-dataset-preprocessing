@@ -12,6 +12,8 @@ Output structure:
       /trajectories      # float32, shape (N, 14, 7)    — NaN-padded, gzip compressed
       /sample_indices    # int32,   shape (N,)          — -1 means not yet written
       /metadata_json     # vlen str, shape (N,)         — JSON string per sample
+      /utterance_types   # vlen str, shape (N,)         — direct filter field
+      /transcription_texts # vlen str, shape (N,)       — direct filter field
     shard_0001.h5
     ...
 """
@@ -408,8 +410,19 @@ def build_metadata(
 # ─── 6. HDF5 shard management ─────────────────────────────────────────────────
 
 
+def _ensure_string_dataset(f: h5py.File, name: str, size: int) -> None:
+    """Create a vlen string dataset when opening older shards."""
+    if name in f:
+        if f[name].shape != (size,):
+            raise ValueError(
+                f"Existing dataset {name!r} has shape {f[name].shape}, expected {(size,)}"
+            )
+        return
+    f.create_dataset(name, shape=(size,), dtype=h5py.string_dtype())
+
+
 def init_shards(output_dir: Path, total_samples: int) -> dict[int, threading.Lock]:
-    """Pre-allocate HDF5 shard files; skip existing ones for resume support."""
+    """Pre-allocate HDF5 shard files; patch existing shards for resume support."""
     n_shards = math.ceil(total_samples / SHARD_SIZE)
     locks: dict[int, threading.Lock] = {}
 
@@ -418,20 +431,23 @@ def init_shards(output_dir: Path, total_samples: int) -> dict[int, threading.Loc
         size = min(SHARD_SIZE, total_samples - i * SHARD_SIZE)
         locks[i] = threading.Lock()
 
-        if shard_path.exists():
-            continue
-
-        with h5py.File(shard_path, "w") as f:
-            f.create_dataset("waveforms", shape=(size,), dtype=h5py.vlen_dtype(np.int16))
-            f.create_dataset(
-                "trajectories",
-                shape=(size, N_TRAJ_TOTAL, N_TRAJ_NUMERIC),
-                dtype=np.float32,
-                compression="gzip",
-                chunks=(min(256, size), N_TRAJ_TOTAL, N_TRAJ_NUMERIC),
-            )
-            f.create_dataset("sample_indices", shape=(size,), dtype=np.int32, fillvalue=-1)
-            f.create_dataset("metadata_json", shape=(size,), dtype=h5py.string_dtype())
+        mode = "a" if shard_path.exists() else "w"
+        with h5py.File(shard_path, mode) as f:
+            if "waveforms" not in f:
+                f.create_dataset("waveforms", shape=(size,), dtype=h5py.vlen_dtype(np.int16))
+            if "trajectories" not in f:
+                f.create_dataset(
+                    "trajectories",
+                    shape=(size, N_TRAJ_TOTAL, N_TRAJ_NUMERIC),
+                    dtype=np.float32,
+                    compression="gzip",
+                    chunks=(min(256, size), N_TRAJ_TOTAL, N_TRAJ_NUMERIC),
+                )
+            if "sample_indices" not in f:
+                f.create_dataset("sample_indices", shape=(size,), dtype=np.int32, fillvalue=-1)
+            _ensure_string_dataset(f, "metadata_json", size)
+            _ensure_string_dataset(f, "utterance_types", size)
+            _ensure_string_dataset(f, "transcription_texts", size)
 
     return locks
 
@@ -469,6 +485,8 @@ def save_sample(
             f["trajectories"][pos] = traj_array
             f["sample_indices"][pos] = sample_idx
             f["metadata_json"][pos] = json.dumps(metadata, ensure_ascii=False)
+            f["utterance_types"][pos] = metadata["utterance_type"]
+            f["transcription_texts"][pos] = metadata["transcription_text"]
 
 
 # ─── 8. Process a single match ────────────────────────────────────────────────

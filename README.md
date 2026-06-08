@@ -132,7 +132,7 @@ Clone and run that repo first. It launches three parallel collectors:
 - **ADS-B**: polls the OpenSky Network API every 30 s, saves CSV snapshots with UTC timestamps
 - **METAR**: fetches weather observations every 15 min (not used in the preprocessing pipeline)
 
-Once collection is done, note where the data was saved and update the `INPUT_DIR` (and related path parameters) in each step's config file accordingly — they currently point to the paths used during the initial dataset build (`D:/dataset_joint_voice_trajectory_v1/…`) and will need to be changed to wherever your data lives.
+Once collection is done, note where the data was saved and update the `INPUT_DIR` (and related path parameters) in each step's config file accordingly — they currently point to the paths used during the initial dataset build (`dataset_joint_voice_trajectory_v1/…`) and will need to be changed to wherever your data lives.
 
 | Config file | Parameters to update |
 |---|---|
@@ -179,8 +179,8 @@ uv run src/joint_embedding_dataset/audio_transcription/transcript6_srt_generator
 | Parameter | Default | Description |
 |---|---|---|
 | `TOWER_NAME` | `"koak_del_gnd_twr"` | Identifier for the radio feed being processed. Used in output filenames. |
-| `INPUT_DIR` | `D:/dataset_joint_voice_trajectory_v1/{TOWER_NAME}/` | Directory containing the MP3 audio files to transcribe. |
-| `OUTPUT_DIR` | `D:/dataset_joint_voice_trajectory_v1/transcriptions/` | Where SRT output files are written. |
+| `INPUT_DIR` | `dataset_joint_voice_trajectory_v1/{TOWER_NAME}/` | Directory containing the MP3 audio files to transcribe. |
+| `OUTPUT_DIR` | `dataset_joint_voice_trajectory_v1/transcriptions/` | Where SRT output files are written. |
 | `SAVE_INTERMEDIATE` | `False` | If `True`, saves intermediate per-segment JSON files to `TEMP_DIR` for debugging. |
 | `DENOISE` | `True` | Enable audio denoising before transcription. |
 | `DENOISE_METHOD` | `"spectral"` | Denoising algorithm: `"spectral"` (fast, spectral subtraction), `"demucs"` (slower, neural), or `"none"`. |
@@ -256,7 +256,7 @@ uv run src/joint_embedding_dataset/multimodal_linking/link_flight_to_transcripti
 | Parameter | Default | Description |
 |---|---|---|
 | `TOWER_NAME` | `None` (set to a feed name) | Which radio feed to process. Must match the SRT filename and the ADS-B data. Set to one of the commented options: `"koak_del_gnd_twr"`, `"knuq_gnd_twr"`, `"ksjc_twr2"`, etc. |
-| `INPUT_DIR` | `D:/dataset_joint_voice_trajectory_v1/transcriptions/` | Directory containing the SRT transcription files. |
+| `INPUT_DIR` | `dataset_joint_voice_trajectory_v1/transcriptions/` | Directory containing the SRT transcription files. |
 | `LINKING_OUTPUT_DIR` | `D:/…/transcript_callsign_detections/{TOWER_NAME}` | Where the JSON match files are written. |
 | `SEARCH_WINDOW_BEFORE_START_MINUTES` | `1` | Minutes before the ADS-B flight start to begin searching for callsign mentions. |
 | `SEARCH_WINDOW_AFTER_END_MINUTES` | `1` | Minutes after the ADS-B flight end to stop searching. |
@@ -291,10 +291,10 @@ uv run src/joint_embedding_dataset/save_joint_dataset/joint_voices_and_trajector
 | Parameter | Default | Description |
 |---|---|---|
 | `TOWER_NAME` | `"ksjc_twr2"` | Which feed to process. Choose from the commented options above. |
-| `DATAVOICE_DIR` | `D:/dataset_joint_voice_trajectory_v1/{TOWER_NAME}` | Directory with the original MP3 audio files. |
-| `DATATRAJECTORY_DIR` | `D:/dataset_joint_voice_trajectory_v1/adsb` | Directory with raw ADS-B CSVs. |
+| `DATAVOICE_DIR` | `dataset_joint_voice_trajectory_v1/{TOWER_NAME}` | Directory with the original MP3 audio files. |
+| `DATATRAJECTORY_DIR` | `dataset_joint_voice_trajectory_v1/adsb` | Directory with raw ADS-B CSVs. |
 | `INPUT_DIR` | `D:/…/transcript_callsign_detections/{TOWER_NAME}` | JSON match files from Step 4. |
-| `OUTPUT_DIR` | `D:/joint_dataset_voice_traj_v2/{TOWER_NAME}` | Where HDF5 output shards are written. |
+| `OUTPUT_DIR` | `joint_dataset_voice_traj_v2/{TOWER_NAME}` | Where HDF5 output shards are written. |
 | `SAVE_INTERMEDIATE` | `True` | Save per-sample debug info. |
 | `DATE_START` / `DATE_END` | `"2026-02-12T00:00:00"` / `"2026-02-13T00:00:00"` | Optional date filter — only samples whose timestamps fall in this range are processed. Set both to `None` to process everything. |
 

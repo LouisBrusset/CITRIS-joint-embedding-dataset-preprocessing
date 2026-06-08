@@ -16,6 +16,8 @@ SCRIPT_DATA_DIR = Path(__file__).parent / "data"
 TEMP_RESULTS_DIR = SCRIPT_DATA_DIR / "temp"
 FINAL_OUTPUT_PATH = SCRIPT_DATA_DIR / "flight_callsigns.csv"
 MERGED_OUTPUT_PATH = TEMP_RESULTS_DIR / "flight_callsigns_merged.csv"
+ROOT_DIR = Path(__file__).resolve().parents[2]
+DATASET_ROOT = ROOT_DIR / "dataset_joint_voice_trajectory_v1"
 
 
 def _normalize_callsign(value: Any) -> Any:
@@ -212,7 +214,7 @@ def process_flight_callsigns(
 
 
 if __name__ == "__main__":
-    data_dir = Path("D:/dataset_joint_voice_trajectory_v1/adsb")
+    data_dir = DATASET_ROOT / "adsb"
     input_file_paths = [data_dir / f"flight_log-{i}.csv" for i in range(0, 11)]
 
     total_written = process_flight_callsigns(input_file_paths)

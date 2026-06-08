@@ -47,7 +47,7 @@ def format_timestamp(seconds: float) -> str:
 # function to find all files in a directory with a specific extension
 def find_files_with_extension(directory: Path, extension: str) -> List[Path]:
     """Recursively find all files with a given extension in a directory."""
-    return list(directory.rglob(f"*{extension}"))
+    return sorted(directory.rglob(f"*{extension}"))
 
 
 # function to recover ATC com audio file name from a directory path and with timestamp boundaries (using the find_files_with_extension function with .mp3)
@@ -56,13 +56,18 @@ def recover_audio_filename(directory: Path, start_time: float, end_time: float) 
     Recover the original ATC com audio file name based on directory and timestamp boundaries.
     Excepting issues, file names are in the format: "*********_YYYYMMDD_HHMMSS.mp3" where the timestamp corresponds to the start time of the recording and ***** is the name of the ATC frequency.
     """
-    # Convert timestamps to ISO format
-    if start_time is not None and end_time is not None and type(start_time) is not str and type(end_time) is not str:
-        start_iso = datetime.fromtimestamp(start_time, tz=timezone.utc).isoformat()
-        end_iso = datetime.fromtimestamp(end_time, tz=timezone.utc).isoformat()
-        print(type(start_time))
-    else:
-        pass
+    if not directory.exists():
+        candidates = []
+        if directory.parent.exists():
+            candidates = sorted(p.name for p in directory.parent.iterdir() if p.is_dir())
+        candidate_msg = f" Available directories: {', '.join(candidates)}." if candidates else ""
+        raise FileNotFoundError(f"Audio directory does not exist: {directory}.{candidate_msg}")
+
+    if type(start_time) is str or type(end_time) is str:
+        raise TypeError("start_time and end_time must be POSIX timestamps, not strings.")
+
+    start_dt = datetime.fromtimestamp(start_time, tz=timezone.utc)
+    end_dt = datetime.fromtimestamp(end_time, tz=timezone.utc)
 
     # Search for .mp3 files in the directory
     audio_files = find_files_with_extension(directory, ".mp3")
@@ -76,10 +81,14 @@ def recover_audio_filename(directory: Path, start_time: float, end_time: float) 
         except Exception as e:
             print(f"Error processing file {audio_file}: {e}")
             continue
-        if start_time_audio >= datetime.fromisoformat(start_iso) and start_time_audio <= datetime.fromisoformat(end_iso):
+        if start_dt <= start_time_audio <= end_dt:
             kept_audio_files.append(audio_file)
 
-    assert len(kept_audio_files) > 0, f"No audio files found in {directory} matching the timestamp criteria."
+    if not kept_audio_files:
+        raise FileNotFoundError(
+            f"No audio files found in {directory} between "
+            f"{start_dt.isoformat()} and {end_dt.isoformat()}."
+        )
     return kept_audio_files
 
 
@@ -97,7 +106,5 @@ if __name__ == "__main__":
     print("Sample files:")
     for file in file_list[:5]:
         print("    ", file)
-
-
 
 

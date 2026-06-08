@@ -633,8 +633,8 @@ def create_srt_from_directory(
 
 
 def srt_creation_wrapper(verbose: bool = True) -> None:
-    start_time = datetime(2026, 2, 1, 0, 0, 0, tzinfo=timezone.utc).timestamp()
-    end_time = datetime(2026, 4, 15, 0, 0, 0, tzinfo=timezone.utc).timestamp()
+    start_time = datetime(2026, 4, 29, 0, 0, 0, tzinfo=timezone.utc).timestamp()
+    end_time = datetime(2026, 5, 17, 0, 0, 0, tzinfo=timezone.utc).timestamp()
     create_srt_from_directory(
         input_directory=config.INPUT_DIR,
         start_time=start_time,

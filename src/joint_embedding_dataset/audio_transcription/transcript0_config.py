@@ -3,6 +3,8 @@ import os
 import json
 from pathlib import Path
 
+from joint_embedding_dataset.paths import DATASET_ROOT, DEFAULT_TOWER_NAME
+
 
 def _normalize_device(force_device):
     if hasattr(force_device, "type"):
@@ -38,15 +40,12 @@ def get_available_device(force_device=None):
 
 
 class Config:
-    TOWER_NAME = "koak_del_gnd_twr"
+    TOWER_NAME = DEFAULT_TOWER_NAME
 
     # Paths
     BASE_DIR = Path(__file__).parent
-    #INPUT_DIR = BASE_DIR.parent.parent.parent / "data" / "raw_audio"
-    #INPUT_DIR = Path("C:/Users/louis/projet-info/CITRIS-llm-for-atc-dataset/results/parallel_recording_haf_jordan/khaf2")
-    INPUT_DIR = Path(f"D:/dataset_joint_voice_trajectory_v1/{TOWER_NAME}/")
-    #OUTPUT_DIR = BASE_DIR.parent.parent.parent / "results" / "transcriptions"
-    OUTPUT_DIR = Path(f"D:/dataset_joint_voice_trajectory_v1/transcriptions/")
+    INPUT_DIR = DATASET_ROOT / TOWER_NAME
+    OUTPUT_DIR = DATASET_ROOT / "transcriptions"
     TEMP_DIR = OUTPUT_DIR / "temp"
     MODELS_DIR = BASE_DIR.parent.parent.parent / "models"
     HF_MODELS_DIR = MODELS_DIR / "huggingface"

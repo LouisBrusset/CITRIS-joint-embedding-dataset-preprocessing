@@ -4,6 +4,9 @@ from pathlib import Path
 # Third-party imports
 import pandas as pd
 
+ROOT_DIR = Path(__file__).resolve().parents[2]
+DATASET_ROOT = ROOT_DIR / "dataset_joint_voice_trajectory_v1"
+
 
 def _normalize_callsign(value):
     """Return a cleaned callsign or pd.NA for empty/missing values."""
@@ -73,7 +76,7 @@ def find_flight_callsigns(paths):
 
 if __name__ == "__main__":
 
-    data_dir = Path("D:/dataset_joint_voice_trajectory_v1/adsb")
+    data_dir = DATASET_ROOT / "adsb"
     input_paths = [
         data_dir / f"flight_log-{i}.csv"
         for i in range(0, 11)

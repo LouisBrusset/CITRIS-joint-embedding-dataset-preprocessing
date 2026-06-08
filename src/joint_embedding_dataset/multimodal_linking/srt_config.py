@@ -1,6 +1,8 @@
 # Standard library imports
 from pathlib import Path
 
+from joint_embedding_dataset.paths import DATASET_ROOT, DEFAULT_TOWER_NAME
+
 
 
 class Config:
@@ -12,18 +14,16 @@ class Config:
     #TOWER_NAME = "ksfo_norcal_app2_l"
     #TOWER_NAME = "ksjc_del_gnd"
     #TOWER_NAME = "ksjc_twr2"
-    TOWER_NAME = None
+    TOWER_NAME = DEFAULT_TOWER_NAME
 
     # Paths
     ROOT_DIR = Path(__file__).parent.parent.parent.parent
     BASE_DIR = Path(__file__).parent
-    #INPUT_DIR = ROOT_DIR / "results" / "transcriptions"
-    INPUT_DIR = Path(f"D:/dataset_joint_voice_trajectory_v1/transcriptions/")
+    INPUT_DIR = DATASET_ROOT / "transcriptions"
     OTHER_DATA_DIR = ROOT_DIR / "data" / "others"
     OUTPUT_DIR = ROOT_DIR / "results" / "transcriptions_normalized"
     TEMP_DIR = OUTPUT_DIR / "temp"
-    #LINKING_OUTPUT_DIR = ROOT_DIR / "results" / "multimodal_linking"
-    LINKING_OUTPUT_DIR = Path(f"D:/dataset_joint_voice_trajectory_v1/transcript_callsign_detections/{TOWER_NAME}")
+    LINKING_OUTPUT_DIR = DATASET_ROOT / "transcript_callsign_detections" / TOWER_NAME
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     TEMP_DIR.mkdir(parents=True, exist_ok=True)
     LINKING_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)

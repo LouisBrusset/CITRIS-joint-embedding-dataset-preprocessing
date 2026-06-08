@@ -1,6 +1,8 @@
 # Standard library imports
 from pathlib import Path
 
+from joint_embedding_dataset.paths import DATASET_ROOT, DEFAULT_TOWER_NAME, JOINT_DATASET_ROOT
+
 class Config:
     # Paths
     #TOWER_NAME = "knuq_gnd_twr"
@@ -10,16 +12,15 @@ class Config:
     #TOWER_NAME = "ksfo_koak_norcal_dep"
     #TOWER_NAME = "ksfo_norcal_app2_l"
     #TOWER_NAME = "ksjc_del_gnd"
-    TOWER_NAME = "ksjc_twr2"
+    TOWER_NAME = DEFAULT_TOWER_NAME
 
     ROOT_DIR = Path(__file__).parent.parent.parent.parent
     BASE_DIR = Path(__file__).parent
-    INPUT_DIR = ROOT_DIR / "results" / "multimodal_linking"
-    INPUT_DIR = Path(f"D:/dataset_joint_voice_trajectory_v1/transcript_callsign_detections/{TOWER_NAME}")
-    DATAVOICE_DIR = Path(f"D:/dataset_joint_voice_trajectory_v1/{TOWER_NAME}")
-    DATATRAJECTORY_DIR = Path("D:/dataset_joint_voice_trajectory_v1/adsb")
+    INPUT_DIR = DATASET_ROOT / "transcript_callsign_detections" / TOWER_NAME
+    DATAVOICE_DIR = DATASET_ROOT / TOWER_NAME
+    DATATRAJECTORY_DIR = DATASET_ROOT / "adsb"
     OTHER_DATA_DIR = ROOT_DIR / "data" / "others"
-    OUTPUT_DIR = Path(f"D:/joint_dataset_voice_traj_v2/{TOWER_NAME}")
+    OUTPUT_DIR = JOINT_DATASET_ROOT / TOWER_NAME
     TEMP_DIR = ROOT_DIR / "results" / "linking" / "temp"
     TEMP_DIR.mkdir(parents=True, exist_ok=True)
 

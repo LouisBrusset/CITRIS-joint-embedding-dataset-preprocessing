@@ -53,3 +53,6 @@ src/joint_embedding_dataset/audio_transcription/huggingface_token.json
 ## But keep this specific directory
 #
 !data/others/
+
+dataset_joint_voice_trajectory_v1/
+joint_dataset_voice_traj_v2/

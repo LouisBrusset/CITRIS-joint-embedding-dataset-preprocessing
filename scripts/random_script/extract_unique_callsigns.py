@@ -4,6 +4,9 @@ from pathlib import Path
 # Third-party imports
 import pandas as pd
 
+ROOT_DIR = Path(__file__).resolve().parents[2]
+DATASET_ROOT = ROOT_DIR / "dataset_joint_voice_trajectory_v1"
+
 def find_unique_callsigns_one_csv(path):
     df = pd.read_csv(path)
     return set(df['callsign'].unique())
@@ -18,7 +21,7 @@ def find_unique_callsigns(paths):
 
 if __name__ == "__main__":
 
-    dir = Path("D:/dataset_joint_voice_trajectory_test/ads_b_3_22_2026")
+    dir = DATASET_ROOT / "adsb"
     paths = [
         dir / f"flight_log-{i}.csv"
         for i in range(0, 9)
