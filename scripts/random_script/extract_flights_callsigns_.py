@@ -1,11 +1,16 @@
 # Stadard library imports
 from pathlib import Path
+import sys
 
 # Third-party imports
 import pandas as pd
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
-DATASET_ROOT = ROOT_DIR / "dataset_joint_voice_trajectory_v1"
+SRC_DIR = ROOT_DIR / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from joint_embedding_dataset.paths import DATASET_ROOT
 
 
 def _normalize_callsign(value):

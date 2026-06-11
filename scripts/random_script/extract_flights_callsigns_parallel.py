@@ -4,10 +4,18 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from os import cpu_count
 from pathlib import Path
+import sys
 from typing import Any, Iterable, cast
 
 # Third-party imports
 import pandas as pd
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
+SRC_DIR = ROOT_DIR / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from joint_embedding_dataset.paths import DATASET_ROOT
 
 INPUT_COLUMNS = ["icao24", "callsign", "timestamp"]
 OUTPUT_COLUMNS = ["icao24", "callsign", "timestamp_start", "timestamp_end"]
@@ -16,8 +24,6 @@ SCRIPT_DATA_DIR = Path(__file__).parent / "data"
 TEMP_RESULTS_DIR = SCRIPT_DATA_DIR / "temp"
 FINAL_OUTPUT_PATH = SCRIPT_DATA_DIR / "flight_callsigns.csv"
 MERGED_OUTPUT_PATH = TEMP_RESULTS_DIR / "flight_callsigns_merged.csv"
-ROOT_DIR = Path(__file__).resolve().parents[2]
-DATASET_ROOT = ROOT_DIR / "dataset_joint_voice_trajectory_v1"
 
 
 def _normalize_callsign(value: Any) -> Any:

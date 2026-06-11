@@ -132,14 +132,25 @@ Clone and run that repo first. It launches three parallel collectors:
 - **ADS-B**: polls the OpenSky Network API every 30 s, saves CSV snapshots with UTC timestamps
 - **METAR**: fetches weather observations every 15 min (not used in the preprocessing pipeline)
 
-Once collection is done, note where the data was saved and update the `INPUT_DIR` (and related path parameters) in each step's config file accordingly — they currently point to the paths used during the initial dataset build (`dataset_joint_voice_trajectory_v1/…`) and will need to be changed to wherever your data lives.
+Once collection is done, keep the collected dataset at the configured dataset root. By default this repo expects:
+
+```text
+/Volumes/CITRIS-ATC-/dataset_joint_voice_trajectory_v1
+/Volumes/CITRIS-ATC-/joint_dataset_voice_traj_v2
+```
+
+You can override these without editing code:
+
+```bash
+CITRIS_DATASET_ROOT=/path/to/dataset_joint_voice_trajectory_v1
+CITRIS_JOINT_DATASET_ROOT=/path/to/joint_dataset_voice_traj_v2
+TOWER_NAME=ksfo_koak_norcal_dep
+```
 
 | Config file | Parameters to update |
 |---|---|
-| `audio_transcription/transcript0_config.py` | `INPUT_DIR`, `OUTPUT_DIR` |
-| `ads_b_filtering/ads_b_config.py` | `INPUT_DIR`, `OUTPUT_DIR` |
-| `multimodal_linking/srt_config.py` | `TOWER_NAME`, `INPUT_DIR`, `LINKING_OUTPUT_DIR` |
-| `save_joint_dataset/joint_config.py` | `TOWER_NAME`, `DATAVOICE_DIR`, `DATATRAJECTORY_DIR`, `INPUT_DIR`, `OUTPUT_DIR` |
+| `joint_embedding_dataset/paths.py` | `DATASET_ROOT`, `JOINT_DATASET_ROOT`, `TOWER_NAME` defaults |
+| Environment variables | `CITRIS_DATASET_ROOT`, `CITRIS_JOINT_DATASET_ROOT`, `TOWER_NAME` |
 
 Supported feeds (Bay Area airports):
 
@@ -178,9 +189,9 @@ uv run src/joint_embedding_dataset/audio_transcription/transcript6_srt_generator
 
 | Parameter | Default | Description |
 |---|---|---|
-| `TOWER_NAME` | `"koak_del_gnd_twr"` | Identifier for the radio feed being processed. Used in output filenames. |
-| `INPUT_DIR` | `dataset_joint_voice_trajectory_v1/{TOWER_NAME}/` | Directory containing the MP3 audio files to transcribe. |
-| `OUTPUT_DIR` | `dataset_joint_voice_trajectory_v1/transcriptions/` | Where SRT output files are written. |
+| `TOWER_NAME` | `TOWER_NAME` env var or `"ksfo_koak_norcal_dep"` | Identifier for the radio feed being processed. Used in output filenames. |
+| `INPUT_DIR` | `{DATASET_ROOT}/{TOWER_NAME}/` | Directory containing the MP3 audio files to transcribe. |
+| `OUTPUT_DIR` | `{DATASET_ROOT}/transcriptions/` | Where SRT output files are written. |
 | `SAVE_INTERMEDIATE` | `False` | If `True`, saves intermediate per-segment JSON files to `TEMP_DIR` for debugging. |
 | `DENOISE` | `True` | Enable audio denoising before transcription. |
 | `DENOISE_METHOD` | `"spectral"` | Denoising algorithm: `"spectral"` (fast, spectral subtraction), `"demucs"` (slower, neural), or `"none"`. |
@@ -227,7 +238,7 @@ uv run src/joint_embedding_dataset/ads_b_filtering/prediction_dataset_building.p
 
 | Parameter | Default | Description |
 |---|---|---|
-| `INPUT_DIR` | `D:/dataset_joint_voice_trajectory_test/ads_b_3_22_2026` | Directory containing raw ADS-B CSV files. |
+| `INPUT_DIR` | `{DATASET_ROOT}/adsb` | Directory containing raw ADS-B CSV files. |
 | `OUTPUT_DIR` | `results/filtered_trajectory/` | Where processed trajectory data is saved. |
 | `SAVE_INTERMEDIATE` | `True` | Save intermediate per-flight DataFrames to `TEMP_DIR` for debugging. |
 | `SPEED_IN_CARTESIAN` | `True` | Convert speed + heading into Cartesian velocity components `(vx, vy, vz)`. |
@@ -255,9 +266,9 @@ uv run src/joint_embedding_dataset/multimodal_linking/link_flight_to_transcripti
 
 | Parameter | Default | Description |
 |---|---|---|
-| `TOWER_NAME` | `None` (set to a feed name) | Which radio feed to process. Must match the SRT filename and the ADS-B data. Set to one of the commented options: `"koak_del_gnd_twr"`, `"knuq_gnd_twr"`, `"ksjc_twr2"`, etc. |
-| `INPUT_DIR` | `dataset_joint_voice_trajectory_v1/transcriptions/` | Directory containing the SRT transcription files. |
-| `LINKING_OUTPUT_DIR` | `D:/…/transcript_callsign_detections/{TOWER_NAME}` | Where the JSON match files are written. |
+| `TOWER_NAME` | `TOWER_NAME` env var or `"ksfo_koak_norcal_dep"` | Which radio feed to process. Must match the SRT filename and the ADS-B data. |
+| `INPUT_DIR` | `{DATASET_ROOT}/transcriptions/` | Directory containing the SRT transcription files. |
+| `LINKING_OUTPUT_DIR` | `{DATASET_ROOT}/transcript_callsign_detections/{TOWER_NAME}` | Where the JSON match files are written. |
 | `SEARCH_WINDOW_BEFORE_START_MINUTES` | `1` | Minutes before the ADS-B flight start to begin searching for callsign mentions. |
 | `SEARCH_WINDOW_AFTER_END_MINUTES` | `1` | Minutes after the ADS-B flight end to stop searching. |
 | `ENABLE_CONSECUTIVE_PAIR_SEARCH` | `True` | Also search across consecutive SRT subtitle pairs (handles callsigns split across subtitle boundaries). |
@@ -271,6 +282,8 @@ uv run src/joint_embedding_dataset/multimodal_linking/link_flight_to_transcripti
 
 **Flight callsign reference file** (`data/others/flight_callsigns.csv`):
 Pre-extracted table of all known flights (columns: `icao24, callsign, timestamp_start, timestamp_end`), built once by `scripts/random_script/extract_flights_callsigns_parallel.py` from the raw ADS-B snapshots. The linking step reads this file to iterate over known flights and search for matching callsign mentions in the SRT transcriptions. This file is versioned in the repository so the linking step can run without re-running the extraction scripts.
+
+If `data/others/flight_callsigns.csv` is already up to date, Step 4 can run directly after transcription. Re-run Step 3 only when you need to regenerate ADS-B-derived flight records or processed trajectory artifacts.
 
 
 ## Step 5 — Joint Dataset Assembly (HDF5)
@@ -290,11 +303,11 @@ uv run src/joint_embedding_dataset/save_joint_dataset/joint_voices_and_trajector
 
 | Parameter | Default | Description |
 |---|---|---|
-| `TOWER_NAME` | `"ksjc_twr2"` | Which feed to process. Choose from the commented options above. |
-| `DATAVOICE_DIR` | `dataset_joint_voice_trajectory_v1/{TOWER_NAME}` | Directory with the original MP3 audio files. |
-| `DATATRAJECTORY_DIR` | `dataset_joint_voice_trajectory_v1/adsb` | Directory with raw ADS-B CSVs. |
-| `INPUT_DIR` | `D:/…/transcript_callsign_detections/{TOWER_NAME}` | JSON match files from Step 4. |
-| `OUTPUT_DIR` | `joint_dataset_voice_traj_v2/{TOWER_NAME}` | Where HDF5 output shards are written. |
+| `TOWER_NAME` | `TOWER_NAME` env var or `"ksfo_koak_norcal_dep"` | Which feed to process. |
+| `DATAVOICE_DIR` | `{DATASET_ROOT}/{TOWER_NAME}` | Directory with the original MP3 audio files. |
+| `DATATRAJECTORY_DIR` | `{DATASET_ROOT}/adsb` | Directory with raw ADS-B CSVs. |
+| `INPUT_DIR` | `{DATASET_ROOT}/transcript_callsign_detections/{TOWER_NAME}` | JSON match files from Step 4. |
+| `OUTPUT_DIR` | `{JOINT_DATASET_ROOT}/{TOWER_NAME}` | Where HDF5 output shards are written. |
 | `SAVE_INTERMEDIATE` | `True` | Save per-sample debug info. |
 | `DATE_START` / `DATE_END` | `"2026-02-12T00:00:00"` / `"2026-02-13T00:00:00"` | Optional date filter — only samples whose timestamps fall in this range are processed. Set both to `None` to process everything. |
 
@@ -443,5 +456,4 @@ CITRIS-joint-embedding-dataset-preprocessing/
 ├── uv.lock                               # Locked dependency versions
 └── makefile                              # Test runner shortcuts
 ```
-
 

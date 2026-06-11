@@ -54,5 +54,5 @@ src/joint_embedding_dataset/audio_transcription/huggingface_token.json
 #
 !data/others/
 
-dataset_joint_voice_trajectory_v1/
+dataset_joint_voice_trajectory_v1_new/
 joint_dataset_voice_traj_v2/
